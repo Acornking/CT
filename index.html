@@ -6,7 +6,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>69CT 🎄</title>
-<link id="faviconLink" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='12' fill='%230284c7'/%3E%3Cpath d='M14 20h36v20H28l-8 8v-8h-6z' fill='%23fff'/%3E%3Ccircle cx='50' cy='14' r='8' fill='%23dc2626'/%3E%3C/svg%3E">
+<link id="faviconLink" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='12' fill='%230284c7'/%3E%3Cpath d='M14 20h36v20H28l-8 8v-8h-6z' fill='%23fff'/%3E%3C/svg%3E">
 <script src="https://cdn.tailwindcss.com"></script>
 <style>
 * { -webkit-tap-highlight-color: transparent; }
@@ -424,16 +424,22 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 #incomingCallOverlay .ic-btn.accept { background: linear-gradient(135deg, #16a34a, #15803d); box-shadow: 0 4px 20px rgba(22,163,74,0.5); }
 #incomingCallOverlay .ic-btn.reject { background: linear-gradient(135deg, #dc2626, #991b1b); box-shadow: 0 4px 20px rgba(220,38,38,0.5); }
 
-/* 通話パネル（ズーム機能削除済み・音声通話専用） */
-#callPanel { position: fixed; bottom: 20px; right: 20px; width: 320px; max-width: calc(100vw - 32px); background: #0f172a; border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,0.6); z-index: 34000; overflow: hidden; display: none; flex-direction: column; color: #fff; border: 2px solid #dc2626; }
+/* 通話パネル（カメラ機能維持・ズーム機能削除済み・1対1・グループ両対応） */
+#callPanel { position: fixed; bottom: 20px; right: 20px; width: 340px; max-width: calc(100vw - 32px); background: #0f172a; border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,0.6); z-index: 34000; overflow: hidden; display: none; flex-direction: column; color: #fff; border: 2px solid #dc2626; }
 #callPanel.show { display: flex; }
 #callPanel.minimized { width: 200px; }
-#callPanel.minimized .cp-status-bar, #callPanel.minimized .cp-group-members { display: none; }
+#callPanel.minimized .cp-status-bar, #callPanel.minimized .cp-group-members, #callPanel.minimized .cp-video-box { display: none; }
 #callPanel .cp-header { padding: 10px 12px; background: linear-gradient(135deg, #0284c7, #16a34a, #dc2626); display: flex; align-items: center; gap: 8px; }
 #callPanel .cp-header .cp-title { font-size: 13px; font-weight: 700; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #callPanel .cp-header button { background: rgba(255,255,255,0.2); border: none; color: #fff; width: 26px; height: 26px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center; }
-#callPanel .cp-body { position: relative; background: linear-gradient(135deg, #1e293b, #0f172a); padding: 22px 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+#callPanel .cp-body { position: relative; background: linear-gradient(135deg, #1e293b, #0f172a); padding: 18px 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
 #callPanel.minimized .cp-body { padding: 10px; flex-direction: row; gap: 10px; }
+.cp-video-box { position: relative; width: 100%; aspect-ratio: 16/10; background: #000; border-radius: 12px; overflow: hidden; display: none; align-items: center; justify-content: center; }
+.cp-video-box.active { display: flex; }
+.cp-video-box video { width: 100%; height: 100%; object-fit: cover; }
+.cp-local-pip { position: absolute; bottom: 8px; right: 8px; width: 84px; height: 56px; border-radius: 8px; overflow: hidden; border: 2px solid #38bdf8; background: #1e293b; display: none; }
+.cp-local-pip.active { display: block; }
+.cp-local-pip video { width: 100%; height: 100%; object-fit: cover; }
 #callPanel .cp-avatar-wrap { position: relative; width: 84px; height: 84px; flex-shrink: 0; }
 #callPanel.minimized .cp-avatar-wrap { width: 36px; height: 36px; }
 #callPanel .cp-avatar-wrap img { width: 100%; height: 100%; border-radius: 50%; border: 3px solid #38bdf8; object-fit: cover; }
@@ -452,6 +458,7 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 #callPanel .cp-ctrl { width: 48px; height: 48px; border-radius: 50%; background: rgba(255,255,255,0.12); border: none; color: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: background 0.15s, transform 0.15s; }
 #callPanel .cp-ctrl:hover { background: rgba(255,255,255,0.22); transform: scale(1.05); }
 #callPanel .cp-ctrl.off { background: #dc2626; }
+#callPanel .cp-ctrl.cam-on { background: #0284c7; }
 #callPanel .cp-ctrl.end { background: linear-gradient(135deg, #dc2626, #991b1b); width: 64px; border: 2px solid #ef4444; box-shadow: 0 0 12px rgba(239, 68, 68, 0.6); }
 
 /* 非公開モード用 */
@@ -545,7 +552,7 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 <!-- 1対1着信オーバーレイ -->
 <div id="incomingCallOverlay">
   <img id="icAvatar" class="ic-avatar" src="" alt="">
-  <div class="ic-name" id="icName">音声通話</div>
+  <div class="ic-name" id="icName">通話</div>
   <div class="ic-status" id="icStatus">着信中...</div>
   <div class="ic-actions">
     <button class="ic-btn reject" id="icRejectBtn" title="拒否">
@@ -562,7 +569,7 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
   </div>
 </div>
 
-<!-- 通話パネル（ズーム機能削除済み・1対1・グループ両対応） -->
+<!-- 通話パネル（カメラ機能あり・ズーム機能削除済み・1対1・グループ両対応） -->
 <div id="callPanel">
   <div class="cp-header">
     <span class="svg-icon icon-18">
@@ -570,7 +577,7 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
         <path d="M6 8C6 8 8 5 12 5C16 5 18 8 18 8L16 11L14 10V8.5C13.4 8.4 12.7 8.3 12 8.3C11.3 8.3 10.6 8.4 10 8.5V10L8 11L6 8Z" fill="#ffffff"/>
       </svg>
     </span>
-    <span class="cp-title" id="cpTitle">音声通話</span>
+    <span class="cp-title" id="cpTitle">通話</span>
     <button id="cpMinimizeBtn" title="最小化">
       <svg class="svg-icon icon-16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
         <line x1="3" y1="8" x2="13" y2="8" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
@@ -578,6 +585,12 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
     </button>
   </div>
   <div class="cp-body">
+    <div class="cp-video-box" id="cpVideoBox">
+      <video id="cpRemoteVideo" autoplay playsinline></video>
+      <div class="cp-local-pip" id="cpLocalPip">
+        <video id="cpLocalVideo" autoplay playsinline muted></video>
+      </div>
+    </div>
     <div class="cp-avatar-wrap" id="cpAvatarWrap">
       <img id="cpAvatarImg" src="" alt="">
     </div>
@@ -592,6 +605,12 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
         <rect x="9" y="3" width="6" height="11" rx="3" stroke="#ffffff" stroke-width="2"/>
         <path d="M5 11C5 14.866 8.134 18 12 18C15.866 18 19 14.866 19 11" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
         <line x1="12" y1="18" x2="12" y2="22" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+    </button>
+    <button class="cp-ctrl" id="cpCamBtn" title="カメラ">
+      <svg class="svg-icon icon-22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect x="2" y="6" width="14" height="12" rx="2.5" stroke="#ffffff" stroke-width="2"/>
+        <path d="M16 10L22 7V17L16 14V10Z" fill="#ffffff"/>
       </svg>
     </button>
     <button class="cp-ctrl end" id="cpEndBtn" title="終了">
@@ -647,7 +666,6 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
           </svg>
           チャット
         </button>
-        <!-- 天候ボタン・背景ボタンは削除済み -->
         <button id="stickerManageBtn" class="icon-btn" title="マイスタンプ">
           <svg class="svg-icon icon-18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
             <rect x="3" y="3" width="18" height="18" rx="4" stroke="#0369a1" stroke-width="2"/>
@@ -1218,8 +1236,16 @@ const PRESET_AVATARS = [
   makeAvatarSvg('#475569','panda'), makeAvatarSvg('#c026d3','game'), makeAvatarSvg('#0d9488','coffee')
 ];
 const DEFAULT_AVATAR = makeAvatarSvg('#38bdf8','smile');
-const FAVICON_NORMAL = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='12' fill='%230284c7'/%3E%3Cpath d='M14 20h36v20H28l-8 8v-8h-6z' fill='%23fff'/%3E%3Ccircle cx='50' cy='14' r='8' fill='%23dc2626'/%3E%3C/svg%3E";
+
+// 通常時は右上の赤い丸なし
+const FAVICON_NORMAL = "data:image/svg+xml," + encodeURIComponent(
+  `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>
+    <rect x='4' y='4' width='56' height='56' rx='12' fill='#0284c7'/>
+    <path d='M14 20h36v20H28l-8 8v-8h-6z' fill='#fff'/>
+  </svg>`
+);
 const FAVICON_BLACK = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23000000'/%3E%3C/svg%3E";
+// 未読通知があるときだけ右上に赤い丸を表示
 const FAVICON_NOTIFY = "data:image/svg+xml," + encodeURIComponent(
   `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>
     <rect x='4' y='4' width='56' height='56' rx='12' fill='#0284c7'/>
@@ -1367,16 +1393,16 @@ function fireNotification(chatId, senderName, messageText) {
   showDesktopNotification(title, body);
 }
 
-/* 音声通話（1対1 ＆ グループ通話メッシュWebRTC・ズーム機能なし） */
+/* 通話（カメラ機能あり・ズーム機能削除済み・1対1 ＆ グループ通話メッシュWebRTC） */
 let callState = {
   active: false, mode: 'direct', role: null, chatId: null, peerUid: null, sessionId: null,
   pc: null, localStream: null, remoteStream: null,
-  micEnabled: true, pendingCandidates: [], callDocRef: null,
+  micEnabled: true, camEnabled: false, pendingCandidates: [], callDocRef: null,
   unsub: null, isMinimized: false, connected: false, remoteDescSet: false
 };
 let groupCallState = {
   active: false, chatId: null, sessionId: null, localStream: null,
-  peers: {}, participants: {}, micEnabled: true, isMinimized: false, processedSignalIds: new Set()
+  peers: {}, participants: {}, micEnabled: true, camEnabled: false, isMinimized: false, processedSignalIds: new Set()
 };
 let activeGroupCallInfo = null;
 
@@ -1430,6 +1456,8 @@ function iconHeart(size = 24, color = '#fff', filled = false) { return `<svg cla
 function iconEye(size = 14, color = '#fff') { return `<svg class="svg-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2 12C4 7 8 5 12 5C16 5 20 7 22 12C20 17 16 19 12 19C8 19 4 17 2 12Z" stroke="${color}" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" stroke="${color}" stroke-width="2"/></svg>`; }
 function iconMic(size = 22, color = '#fff') { return `<svg class="svg-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="9" y="3" width="6" height="11" rx="3" stroke="${color}" stroke-width="2"/><path d="M5 11C5 14.866 8.134 18 12 18C15.866 18 19 14.866 19 11" stroke="${color}" stroke-width="2" stroke-linecap="round"/><line x1="12" y1="18" x2="12" y2="22" stroke="${color}" stroke-width="2" stroke-linecap="round"/></svg>`; }
 function iconMicOff(size = 22, color = '#fff') { return `<svg class="svg-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="9" y="3" width="6" height="11" rx="3" stroke="${color}" stroke-width="2"/><line x1="4" y1="4" x2="20" y2="20" stroke="${color}" stroke-width="2.2" stroke-linecap="round"/></svg>`; }
+function iconCam(size = 22, color = '#fff') { return `<svg class="svg-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="6" width="14" height="12" rx="2.5" stroke="${color}" stroke-width="2"/><path d="M16 10L22 7V17L16 14V10Z" fill="${color}"/></svg>`; }
+function iconCamOff(size = 22, color = '#fff') { return `<svg class="svg-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="6" width="14" height="12" rx="2.5" stroke="${color}" stroke-width="2"/><path d="M16 10L22 7V17L16 14V10Z" fill="${color}"/><line x1="3" y1="3" x2="21" y2="21" stroke="${color}" stroke-width="2.2" stroke-linecap="round"/></svg>`; }
 
 function escapeHtml(str) { if (!str) return ''; return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;'); }
 function formatContent(str) { if (!str) return ''; return escapeHtml(str).replace(/(https?:\/\/[^\s<]+)/g, (url) => { const safe = url.replace(/&amp;/g, '&'); return `<a href="${safe}" target="_blank" rel="noopener noreferrer">${url}</a>`; }); }
@@ -2269,12 +2297,7 @@ async function sendStickerMessage(stickerObj) {
   finally { sendBtn.disabled = false; }
 }
 
-/* 通話機能（ズーム機能削除済み・音声通話専用） */
-function createCallIconSvg(size = 14, color = '#0284c7', isEnd = false) {
-  if (isEnd) return `<svg class="svg-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="margin-right:4px;"><path d="M7 10C7 10 9 7 12 7C15 7 17 10 17 10L15 13L13 12V10.5C12.4 10.4 12.2 10.35 12 10.35C11.8 10.35 11.6 10.4 11 10.5V12L9 13L7 10Z" fill="${color}"/><line x1="6" y1="18" x2="18" y2="6" stroke="${color}" stroke-width="2" stroke-linecap="round"/></svg>`;
-  return `<svg class="svg-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="margin-right:4px;"><path d="M6 8C6 8 8 5 12 5C16 5 18 8 18 8L16 11L14 10V8.5C13.4 8.4 12.7 8.3 12 8.3C11.3 8.3 10.6 8.4 10 8.5V10L8 11L6 8Z" fill="${color}"/></svg>`;
-}
-
+/* 通話（カメラ機能維持・ズーム機能なし・1対1 ＆ グループ通話メッシュWebRTC） */
 function getOtherDirectUid(chat) { if (!chat || chat.type === 'group' || !chat.members) return null; return Object.keys(chat.members).find(u => u !== currentUser.uid) || null; }
 
 function updateChatCallButton() {
@@ -2331,6 +2354,29 @@ function watchGroupCallForChat(chatId) {
   }, () => {});
 }
 
+function syncCamButtonUI(enabled) {
+  const btn = document.getElementById('cpCamBtn');
+  if (!btn) return;
+  btn.classList.toggle('cam-on', !!enabled);
+  btn.innerHTML = enabled ? iconCam(22, '#fff') : iconCamOff(22, '#fff');
+}
+
+function syncLocalVideoPreview(stream, enabled) {
+  const localPip = document.getElementById('cpLocalPip');
+  const localVideo = document.getElementById('cpLocalVideo');
+  const videoBox = document.getElementById('cpVideoBox');
+  const avatarWrap = document.getElementById('cpAvatarWrap');
+  if (enabled && stream && stream.getVideoTracks().length > 0) {
+    if (localVideo) { localVideo.srcObject = stream; localVideo.play().catch(() => {}); }
+    if (localPip) localPip.classList.add('active');
+    if (videoBox) videoBox.classList.add('active');
+    if (avatarWrap) avatarWrap.style.display = 'none';
+  } else {
+    if (localPip) localPip.classList.remove('active');
+    if (localVideo) localVideo.srcObject = null;
+  }
+}
+
 async function startOrJoinGroupCall(chatId) {
   if (!currentUser || !chatId) return;
   const chat = chatsCache[chatId];
@@ -2372,9 +2418,11 @@ async function startOrJoinGroupCall(chatId) {
       peers: {},
       participants: {},
       micEnabled: true,
+      camEnabled: false,
       isMinimized: false,
       processedSignalIds: new Set()
     };
+    syncCamButtonUI(false);
 
     showCallPanelUI({
       title: chat.name || 'グループ通話',
@@ -2458,17 +2506,26 @@ async function setupGroupPeerConnection(peerUid, createOffer) {
   pc.ontrack = (event) => {
     if (event.streams && event.streams[0]) entry.remoteStream = event.streams[0];
     else entry.remoteStream.addTrack(event.track);
-    if (!entry.audioEl) {
-      const audio = document.createElement('audio');
-      audio.autoplay = true;
-      audio.playsInline = true;
-      audio.srcObject = entry.remoteStream;
-      document.body.appendChild(audio);
-      entry.audioEl = audio;
+    if (event.track.kind === 'video') {
+      const remoteVideo = document.getElementById('cpRemoteVideo');
+      const videoBox = document.getElementById('cpVideoBox');
+      const avatarWrap = document.getElementById('cpAvatarWrap');
+      if (remoteVideo) { remoteVideo.srcObject = entry.remoteStream; remoteVideo.play().catch(() => {}); }
+      if (videoBox) videoBox.classList.add('active');
+      if (avatarWrap) avatarWrap.style.display = 'none';
     } else {
-      entry.audioEl.srcObject = entry.remoteStream;
+      if (!entry.audioEl) {
+        const audio = document.createElement('audio');
+        audio.autoplay = true;
+        audio.playsInline = true;
+        audio.srcObject = entry.remoteStream;
+        document.body.appendChild(audio);
+        entry.audioEl = audio;
+      } else {
+        entry.audioEl.srcObject = entry.remoteStream;
+      }
+      entry.audioEl.play().catch(() => {});
     }
-    entry.audioEl.play().catch(() => {});
   };
 
   pc.onicecandidate = (event) => {
@@ -2602,13 +2659,24 @@ function showCallPanelUI({ title, name, avatar, status, statusBar, isGroup, ring
   const panel = document.getElementById('callPanel');
   const avatarWrap = document.getElementById('cpAvatarWrap');
   const groupMembers = document.getElementById('cpGroupMembers');
-  document.getElementById('cpTitle').textContent = title || '音声通話';
+  const videoBox = document.getElementById('cpVideoBox');
+  const localPip = document.getElementById('cpLocalPip');
+  const remoteVideo = document.getElementById('cpRemoteVideo');
+  const localVideo = document.getElementById('cpLocalVideo');
+  document.getElementById('cpTitle').textContent = title || '通話';
   document.getElementById('cpName').textContent = name || '';
   document.getElementById('cpAvatarImg').src = avatar || DEFAULT_AVATAR;
   document.getElementById('cpStatus').textContent = status || '';
   document.getElementById('cpStatusBar').textContent = statusBar || '';
-  if (avatarWrap) avatarWrap.classList.toggle('ringing', !!ringing);
+  if (avatarWrap) {
+    avatarWrap.style.display = 'block';
+    avatarWrap.classList.toggle('ringing', !!ringing);
+  }
   if (groupMembers) groupMembers.style.display = isGroup ? 'flex' : 'none';
+  if (videoBox) videoBox.classList.remove('active');
+  if (localPip) localPip.classList.remove('active');
+  if (remoteVideo) remoteVideo.srcObject = null;
+  if (localVideo) localVideo.srcObject = null;
   panel.classList.remove('minimized');
   panel.classList.add('show');
 }
@@ -2618,6 +2686,14 @@ function hideCallPanelUI() {
   panel.classList.remove('minimized');
   const groupMembers = document.getElementById('cpGroupMembers');
   if (groupMembers) { groupMembers.innerHTML = ''; groupMembers.style.display = 'none'; }
+  const videoBox = document.getElementById('cpVideoBox');
+  if (videoBox) videoBox.classList.remove('active');
+  const localPip = document.getElementById('cpLocalPip');
+  if (localPip) localPip.classList.remove('active');
+  const remoteVideo = document.getElementById('cpRemoteVideo');
+  if (remoteVideo) remoteVideo.srcObject = null;
+  const localVideo = document.getElementById('cpLocalVideo');
+  if (localVideo) localVideo.srcObject = null;
 }
 
 async function startDirectCall(chatId, peerUid) {
@@ -2631,12 +2707,13 @@ async function startDirectCall(chatId, peerUid) {
   callState = {
     active: true, mode: 'direct', role: 'caller', chatId, peerUid, sessionId,
     pc: null, localStream: null, remoteStream: null,
-    micEnabled: true, pendingCandidates: [], callDocRef,
+    micEnabled: true, camEnabled: false, pendingCandidates: [], callDocRef,
     unsub: null, isMinimized: false, connected: false, remoteDescSet: false
   };
+  syncCamButtonUI(false);
 
   showCallPanelUI({
-    title: '音声通話',
+    title: '通話',
     name: peerProfile.nickname || '相手',
     avatar: peerProfile.avatar || DEFAULT_AVATAR,
     status: '発信中...',
@@ -2734,19 +2811,33 @@ function listenToDirectCall(callDocRef) {
   }, () => {});
 }
 
+function handleRemoteTrack(track, stream) {
+  if (!callState.remoteStream) callState.remoteStream = new MediaStream();
+  if (stream) callState.remoteStream = stream;
+  else callState.remoteStream.addTrack(track);
+
+  if (track.kind === 'video') {
+    const remoteVideo = document.getElementById('cpRemoteVideo');
+    const videoBox = document.getElementById('cpVideoBox');
+    const avatarWrap = document.getElementById('cpAvatarWrap');
+    if (remoteVideo) { remoteVideo.srcObject = callState.remoteStream; remoteVideo.play().catch(() => {}); }
+    if (videoBox) videoBox.classList.add('active');
+    if (avatarWrap) avatarWrap.style.display = 'none';
+  } else {
+    attachRemoteAudioElement(callState.remoteStream);
+  }
+}
+
 async function initPeerConnectionForCaller(callDocRef) {
   const pc = new RTCPeerConnection(ICE_SERVERS);
   callState.pc = pc;
   callState.remoteStream = new MediaStream();
-  attachRemoteAudioElement(callState.remoteStream);
 
   if (callState.localStream) {
     callState.localStream.getTracks().forEach(track => pc.addTrack(track, callState.localStream));
   }
   pc.ontrack = (event) => {
-    if (event.streams && event.streams[0]) callState.remoteStream = event.streams[0];
-    else callState.remoteStream.addTrack(event.track);
-    attachRemoteAudioElement(callState.remoteStream);
+    handleRemoteTrack(event.track, event.streams && event.streams[0] ? event.streams[0] : null);
   };
   pc.onicecandidate = (event) => {
     if (event.candidate) {
@@ -2758,7 +2849,7 @@ async function initPeerConnectionForCaller(callDocRef) {
     if (pc.connectionState === 'connected') {
       callState.connected = true;
       document.getElementById('cpStatus').textContent = '通話中';
-      document.getElementById('cpStatusBar').textContent = '音声通話中';
+      document.getElementById('cpStatusBar').textContent = '通話中';
     }
   };
   const offer = await pc.createOffer();
@@ -2770,15 +2861,12 @@ async function initPeerConnectionForCallee(callDocRef, callerDesc) {
   const pc = new RTCPeerConnection(ICE_SERVERS);
   callState.pc = pc;
   callState.remoteStream = new MediaStream();
-  attachRemoteAudioElement(callState.remoteStream);
 
   if (callState.localStream) {
     callState.localStream.getTracks().forEach(track => pc.addTrack(track, callState.localStream));
   }
   pc.ontrack = (event) => {
-    if (event.streams && event.streams[0]) callState.remoteStream = event.streams[0];
-    else callState.remoteStream.addTrack(event.track);
-    attachRemoteAudioElement(callState.remoteStream);
+    handleRemoteTrack(event.track, event.streams && event.streams[0] ? event.streams[0] : null);
   };
   pc.onicecandidate = (event) => {
     if (event.candidate) {
@@ -2790,7 +2878,7 @@ async function initPeerConnectionForCallee(callDocRef, callerDesc) {
     if (pc.connectionState === 'connected') {
       callState.connected = true;
       document.getElementById('cpStatus').textContent = '通話中';
-      document.getElementById('cpStatusBar').textContent = '音声通話中';
+      document.getElementById('cpStatusBar').textContent = '通話中';
     }
   };
   if (callerDesc) {
@@ -2824,7 +2912,7 @@ function showIncomingCallUI(data, docRef) {
   incomingCallData = data; incomingCallRef = docRef;
   document.getElementById('icAvatar').src = data.fromAvatar || DEFAULT_AVATAR;
   document.getElementById('icName').textContent = data.fromName || '相手';
-  document.getElementById('icStatus').textContent = '音声通話の着信...';
+  document.getElementById('icStatus').textContent = '通話の着信...';
   document.getElementById('incomingCallOverlay').classList.add('show');
   notificationAudioCtx.play();
 }
@@ -2846,12 +2934,13 @@ document.getElementById('icAcceptBtn').addEventListener('click', async () => {
   callState = {
     active: true, mode: 'direct', role: 'callee', chatId: data.chatId, peerUid: data.fromUid, sessionId: data.sessionId || '',
     pc: null, localStream: null, remoteStream: null,
-    micEnabled: true, pendingCandidates: [], callDocRef: docRef,
+    micEnabled: true, camEnabled: false, pendingCandidates: [], callDocRef: docRef,
     unsub: null, isMinimized: false, connected: false, remoteDescSet: false
   };
+  syncCamButtonUI(false);
 
   showCallPanelUI({
-    title: '音声通話',
+    title: '通話',
     name: data.fromName || '相手',
     avatar: data.fromAvatar || DEFAULT_AVATAR,
     status: '接続中...',
@@ -2953,6 +3042,72 @@ document.getElementById('cpMicBtn').addEventListener('click', async () => {
   callState.localStream.getAudioTracks().forEach(t => { t.enabled = callState.micEnabled; });
   document.getElementById('cpMicBtn').classList.toggle('off', !callState.micEnabled);
   document.getElementById('cpMicBtn').innerHTML = callState.micEnabled ? iconMic(22, '#fff') : iconMicOff(22, '#fff');
+});
+
+/* カメラ切替（ズーム機能は含まない） */
+document.getElementById('cpCamBtn').addEventListener('click', async () => {
+  if (groupCallState.active) {
+    const nextCam = !groupCallState.camEnabled;
+    if (nextCam) {
+      try {
+        const camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+        const vTrack = camStream.getVideoTracks()[0];
+        if (!vTrack || !groupCallState.localStream) return;
+        groupCallState.localStream.getVideoTracks().forEach(t => { groupCallState.localStream.removeTrack(t); t.stop(); });
+        groupCallState.localStream.addTrack(vTrack);
+        for (const entry of Object.values(groupCallState.peers)) {
+          if (entry && entry.pc) {
+            const sender = entry.pc.getSenders().find(s => s.track && s.track.kind === 'video');
+            if (sender) await sender.replaceTrack(vTrack).catch(() => {});
+            else entry.pc.addTrack(vTrack, groupCallState.localStream);
+          }
+        }
+        groupCallState.camEnabled = true;
+        syncCamButtonUI(true);
+        syncLocalVideoPreview(groupCallState.localStream, true);
+      } catch (e) {
+        showBanner('カメラを起動できませんでした');
+      }
+    } else {
+      if (groupCallState.localStream) {
+        groupCallState.localStream.getVideoTracks().forEach(t => { groupCallState.localStream.removeTrack(t); t.stop(); });
+      }
+      groupCallState.camEnabled = false;
+      syncCamButtonUI(false);
+      syncLocalVideoPreview(null, false);
+    }
+    return;
+  }
+
+  if (!callState.active) return;
+  const nextCam = !callState.camEnabled;
+  if (nextCam) {
+    try {
+      const camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+      const vTrack = camStream.getVideoTracks()[0];
+      if (!vTrack) return;
+      if (!callState.localStream) callState.localStream = new MediaStream();
+      callState.localStream.getVideoTracks().forEach(t => { callState.localStream.removeTrack(t); t.stop(); });
+      callState.localStream.addTrack(vTrack);
+      if (callState.pc) {
+        const sender = callState.pc.getSenders().find(s => s.track && s.track.kind === 'video');
+        if (sender) await sender.replaceTrack(vTrack).catch(() => {});
+        else callState.pc.addTrack(vTrack, callState.localStream);
+      }
+      callState.camEnabled = true;
+      syncCamButtonUI(true);
+      syncLocalVideoPreview(callState.localStream, true);
+    } catch (e) {
+      showBanner('カメラを起動できませんでした');
+    }
+  } else {
+    if (callState.localStream) {
+      callState.localStream.getVideoTracks().forEach(t => { callState.localStream.removeTrack(t); t.stop(); });
+    }
+    callState.camEnabled = false;
+    syncCamButtonUI(false);
+    syncLocalVideoPreview(null, false);
+  }
 });
 
 document.getElementById('cpEndBtn').addEventListener('click', async () => {
@@ -3200,6 +3355,7 @@ document.getElementById('storyLikeBtn').addEventListener('click', async (e) => {
 document.getElementById('storyReplyInput').addEventListener('focus', pauseStory);
 document.getElementById('storyReplyInput').addEventListener('blur', resumeStory);
 document.getElementById('storyReplyInput').addEventListener('keydown', async (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault(); const text = e.target.value.trim(); if (!text || !currentStoryList[currentStoryIndex]) return;
     const story = currentStoryList[currentStoryIndex]; e.target.value = '';
@@ -3806,7 +3962,7 @@ messageInputEl.addEventListener('keydown', (e) => {
 
 document.getElementById('messageForm').addEventListener('submit', async (e) => {
   e.preventDefault(); if (!currentUser || !currentChatId) return;
-  // 万が一変換中にsubmitイベントが呼ばれた場合も送信しない
+  // 変換中のsubmitは送信しない
   if (isComposing) return;
   const content = messageInputEl.value.trim();
   if (!content && !pendingFileData) return;
