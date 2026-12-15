@@ -424,7 +424,7 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 #incomingCallOverlay .ic-btn.accept { background: linear-gradient(135deg, #16a34a, #15803d); box-shadow: 0 4px 20px rgba(22,163,74,0.5); }
 #incomingCallOverlay .ic-btn.reject { background: linear-gradient(135deg, #dc2626, #991b1b); box-shadow: 0 4px 20px rgba(220,38,38,0.5); }
 
-/* 通話パネル（カメラ機能維持・ズーム機能削除済み・1対1・グループ両対応） */
+/* 通話パネル（内カメ反転・外カメ非反転・相手映像確実表示） */
 #callPanel { position: fixed; bottom: 20px; right: 20px; width: 340px; max-width: calc(100vw - 32px); background: #0f172a; border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,0.6); z-index: 34000; overflow: hidden; display: none; flex-direction: column; color: #fff; border: 2px solid #dc2626; }
 #callPanel.show { display: flex; }
 #callPanel.minimized { width: 200px; }
@@ -437,9 +437,10 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .cp-video-box { position: relative; width: 100%; aspect-ratio: 16/10; background: #000; border-radius: 12px; overflow: hidden; display: none; align-items: center; justify-content: center; }
 .cp-video-box.active { display: flex; }
 .cp-video-box video { width: 100%; height: 100%; object-fit: cover; }
-.cp-local-pip { position: absolute; bottom: 8px; right: 8px; width: 84px; height: 56px; border-radius: 8px; overflow: hidden; border: 2px solid #38bdf8; background: #1e293b; display: none; }
+.cp-local-pip { position: absolute; bottom: 8px; right: 8px; width: 92px; height: 62px; border-radius: 8px; overflow: hidden; border: 2px solid #38bdf8; background: #1e293b; display: none; }
 .cp-local-pip.active { display: block; }
-.cp-local-pip video { width: 100%; height: 100%; object-fit: cover; }
+.cp-local-pip video { width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease; }
+.cp-local-pip video.mirror { transform: scaleX(-1); }
 #callPanel .cp-avatar-wrap { position: relative; width: 84px; height: 84px; flex-shrink: 0; }
 #callPanel.minimized .cp-avatar-wrap { width: 36px; height: 36px; }
 #callPanel .cp-avatar-wrap img { width: 100%; height: 100%; border-radius: 50%; border: 3px solid #38bdf8; object-fit: cover; }
@@ -569,7 +570,7 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
   </div>
 </div>
 
-<!-- 通話パネル（カメラ機能あり・ズーム機能削除済み・1対1・グループ両対応） -->
+<!-- 通話パネル（内カメ反転・外カメ非反転・相手映像確実表示） -->
 <div id="callPanel">
   <div class="cp-header">
     <span class="svg-icon icon-18">
@@ -1393,16 +1394,19 @@ function fireNotification(chatId, senderName, messageText) {
   showDesktopNotification(title, body);
 }
 
-/* 通話（カメラ機能あり・ズーム機能削除済み・1対1 ＆ グループ通話メッシュWebRTC） */
+/* 通話（内カメ反転・外カメ非反転・映像トラック受信＆再ネゴシエーション強化） */
 let callState = {
   active: false, mode: 'direct', role: null, chatId: null, peerUid: null, sessionId: null,
   pc: null, localStream: null, remoteStream: null,
-  micEnabled: true, camEnabled: false, pendingCandidates: [], callDocRef: null,
-  unsub: null, isMinimized: false, connected: false, remoteDescSet: false
+  micEnabled: true, camEnabled: false, facingMode: 'user',
+  pendingCandidates: [], callDocRef: null,
+  unsub: null, isMinimized: false, connected: false,
+  remoteDescSet: false, lastOfferSdp: null, lastAnswerSdp: null, lastRenegotiateAt: 0, makingOffer: false
 };
 let groupCallState = {
   active: false, chatId: null, sessionId: null, localStream: null,
-  peers: {}, participants: {}, micEnabled: true, camEnabled: false, isMinimized: false, processedSignalIds: new Set()
+  peers: {}, participants: {}, micEnabled: true, camEnabled: false, facingMode: 'user',
+  isMinimized: false, processedSignalIds: new Set()
 };
 let activeGroupCallInfo = null;
 
@@ -1554,6 +1558,7 @@ function handleNewLatest(chatId, data) {
   if (!data) return;
   const lastAt = data.lastMessageAt || 0;
   const lastSender = data.lastSenderUid || '';
+  const latestText = data.lastMessage || '';
   const prev = chatLatestMsgAt[chatId] || 0;
   chatLatestMsgAt[chatId] = lastAt;
   if (lastAt <= prev) return;
@@ -1573,7 +1578,7 @@ function handleNewLatest(chatId, data) {
     const chatObj = chatsCache[chatId];
     let notifTitle = senderProfile.nickname;
     if (chatObj && chatObj.type === 'group' && chatObj.name) notifTitle = `${chatObj.name}（${senderProfile.nickname}）`;
-    fireNotification(chatId, notifTitle, chatObj ? chatObj.lastMessage : '');
+    fireNotification(chatId, notifTitle, latestText);
     refreshFavicon();
     updateTitleUnread();
     updateScrollButton();
@@ -2297,7 +2302,7 @@ async function sendStickerMessage(stickerObj) {
   finally { sendBtn.disabled = false; }
 }
 
-/* 通話（カメラ機能維持・ズーム機能なし・1対1 ＆ グループ通話メッシュWebRTC） */
+/* 通話（内カメ反転・外カメ非反転・映像トラック受信＆再ネゴシエーション強化） */
 function getOtherDirectUid(chat) { if (!chat || chat.type === 'group' || !chat.members) return null; return Object.keys(chat.members).find(u => u !== currentUser.uid) || null; }
 
 function updateChatCallButton() {
@@ -2361,19 +2366,52 @@ function syncCamButtonUI(enabled) {
   btn.innerHTML = enabled ? iconCam(22, '#fff') : iconCamOff(22, '#fff');
 }
 
-function syncLocalVideoPreview(stream, enabled) {
+function updateLocalMirrorClass(facing) {
+  const localVideo = document.getElementById('cpLocalVideo');
+  if (!localVideo) return;
+  // 内カメ（'user'）のときのみ左右反転、外カメ（'environment'）は反転しない
+  const isFront = (facing || 'user') !== 'environment';
+  localVideo.classList.toggle('mirror', isFront);
+}
+
+function syncLocalVideoPreview(stream, enabled, facing = 'user') {
   const localPip = document.getElementById('cpLocalPip');
   const localVideo = document.getElementById('cpLocalVideo');
   const videoBox = document.getElementById('cpVideoBox');
   const avatarWrap = document.getElementById('cpAvatarWrap');
-  if (enabled && stream && stream.getVideoTracks().length > 0) {
-    if (localVideo) { localVideo.srcObject = stream; localVideo.play().catch(() => {}); }
+  const vTracks = stream ? stream.getVideoTracks().filter(t => t.readyState === 'live') : [];
+  if (enabled && vTracks.length > 0) {
+    if (localVideo) {
+      localVideo.srcObject = stream;
+      updateLocalMirrorClass(facing);
+      localVideo.play().catch(() => {});
+    }
     if (localPip) localPip.classList.add('active');
     if (videoBox) videoBox.classList.add('active');
     if (avatarWrap) avatarWrap.style.display = 'none';
   } else {
     if (localPip) localPip.classList.remove('active');
-    if (localVideo) localVideo.srcObject = null;
+    if (localVideo) { localVideo.srcObject = null; localVideo.classList.remove('mirror'); }
+    const remoteVideo = document.getElementById('cpRemoteVideo');
+    const hasRemoteVideo = !!(remoteVideo && remoteVideo.srcObject && remoteVideo.srcObject.getVideoTracks().some(t => t.readyState === 'live' && !t.muted));
+    if (!hasRemoteVideo) {
+      if (videoBox) videoBox.classList.remove('active');
+      if (avatarWrap) avatarWrap.style.display = 'block';
+    }
+  }
+}
+
+function syncRemoteVideoDisplay(stream) {
+  const remoteVideo = document.getElementById('cpRemoteVideo');
+  const videoBox = document.getElementById('cpVideoBox');
+  const avatarWrap = document.getElementById('cpAvatarWrap');
+  if (!remoteVideo || !stream) return;
+  remoteVideo.srcObject = stream;
+  remoteVideo.play().catch(() => {});
+  const hasVideo = stream.getVideoTracks().some(t => t.readyState === 'live');
+  if (hasVideo) {
+    if (videoBox) videoBox.classList.add('active');
+    if (avatarWrap) avatarWrap.style.display = 'none';
   }
 }
 
@@ -2419,6 +2457,7 @@ async function startOrJoinGroupCall(chatId) {
       participants: {},
       micEnabled: true,
       camEnabled: false,
+      facingMode: 'user',
       isMinimized: false,
       processedSignalIds: new Set()
     };
@@ -2493,6 +2532,16 @@ function listenToGroupCallSession(chatId, sessionId) {
   }, () => {});
 }
 
+async function sendGroupOfferToPeer(peerUid, pc) {
+  if (!groupCallState.active || !pc) return;
+  try {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    const sigRef = push(ref(db, `groupCalls/${groupCallState.chatId}/${groupCallState.sessionId}/signals/${peerUid}/${currentUser.uid}`));
+    await set(sigRef, { type: 'offer', sdp: { type: offer.type, sdp: offer.sdp }, at: Date.now() });
+  } catch (e) {}
+}
+
 async function setupGroupPeerConnection(peerUid, createOffer) {
   if (!groupCallState.active || groupCallState.peers[peerUid]) return;
   const pc = new RTCPeerConnection(ICE_SERVERS);
@@ -2506,13 +2555,9 @@ async function setupGroupPeerConnection(peerUid, createOffer) {
   pc.ontrack = (event) => {
     if (event.streams && event.streams[0]) entry.remoteStream = event.streams[0];
     else entry.remoteStream.addTrack(event.track);
+
     if (event.track.kind === 'video') {
-      const remoteVideo = document.getElementById('cpRemoteVideo');
-      const videoBox = document.getElementById('cpVideoBox');
-      const avatarWrap = document.getElementById('cpAvatarWrap');
-      if (remoteVideo) { remoteVideo.srcObject = entry.remoteStream; remoteVideo.play().catch(() => {}); }
-      if (videoBox) videoBox.classList.add('active');
-      if (avatarWrap) avatarWrap.style.display = 'none';
+      syncRemoteVideoDisplay(entry.remoteStream);
     } else {
       if (!entry.audioEl) {
         const audio = document.createElement('audio');
@@ -2536,12 +2581,7 @@ async function setupGroupPeerConnection(peerUid, createOffer) {
   };
 
   if (createOffer) {
-    try {
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      const sigRef = push(ref(db, `groupCalls/${groupCallState.chatId}/${groupCallState.sessionId}/signals/${peerUid}/${currentUser.uid}`));
-      await set(sigRef, { type: 'offer', sdp: { type: offer.type, sdp: offer.sdp }, at: Date.now() });
-    } catch (e) {}
+    await sendGroupOfferToPeer(peerUid, pc);
   }
 }
 
@@ -2676,7 +2716,7 @@ function showCallPanelUI({ title, name, avatar, status, statusBar, isGroup, ring
   if (videoBox) videoBox.classList.remove('active');
   if (localPip) localPip.classList.remove('active');
   if (remoteVideo) remoteVideo.srcObject = null;
-  if (localVideo) localVideo.srcObject = null;
+  if (localVideo) { localVideo.srcObject = null; localVideo.classList.remove('mirror'); }
   panel.classList.remove('minimized');
   panel.classList.add('show');
 }
@@ -2693,7 +2733,7 @@ function hideCallPanelUI() {
   const remoteVideo = document.getElementById('cpRemoteVideo');
   if (remoteVideo) remoteVideo.srcObject = null;
   const localVideo = document.getElementById('cpLocalVideo');
-  if (localVideo) localVideo.srcObject = null;
+  if (localVideo) { localVideo.srcObject = null; localVideo.classList.remove('mirror'); }
 }
 
 async function startDirectCall(chatId, peerUid) {
@@ -2707,8 +2747,10 @@ async function startDirectCall(chatId, peerUid) {
   callState = {
     active: true, mode: 'direct', role: 'caller', chatId, peerUid, sessionId,
     pc: null, localStream: null, remoteStream: null,
-    micEnabled: true, camEnabled: false, pendingCandidates: [], callDocRef,
-    unsub: null, isMinimized: false, connected: false, remoteDescSet: false
+    micEnabled: true, camEnabled: false, facingMode: 'user',
+    pendingCandidates: [], callDocRef,
+    unsub: null, isMinimized: false, connected: false,
+    remoteDescSet: false, lastOfferSdp: null, lastAnswerSdp: null, lastRenegotiateAt: 0, makingOffer: false
   };
   syncCamButtonUI(false);
 
@@ -2746,6 +2788,26 @@ async function startDirectCall(chatId, peerUid) {
   }
 }
 
+async function renegotiateDirectCall() {
+  if (!callState.active || !callState.pc || !callState.callDocRef) return;
+  if (callState.makingOffer) return;
+  callState.makingOffer = true;
+  const now = Date.now();
+  try {
+    const offer = await callState.pc.createOffer();
+    await callState.pc.setLocalDescription(offer);
+    callState.lastOfferSdp = offer.sdp;
+    callState.lastRenegotiateAt = now;
+    await update(callState.callDocRef, {
+      callerDescription: { type: offer.type, sdp: offer.sdp },
+      renegotiateAt: now
+    });
+  } catch (e) {}
+  finally {
+    callState.makingOffer = false;
+  }
+}
+
 function listenToDirectCall(callDocRef) {
   if (callState.unsub) { try { callState.unsub(); } catch(e) {} }
   callState.unsub = onValue(callDocRef, async (snap) => {
@@ -2763,18 +2825,21 @@ function listenToDirectCall(callDocRef) {
       if (avatarWrap) avatarWrap.classList.remove('ringing');
       await initPeerConnectionForCaller(callDocRef);
     }
+
     if (callState.role === 'caller' && data.calleeDescription && callState.pc) {
-      try {
-        if (!callState.remoteDescSet) {
+      if (data.calleeDescription.sdp && data.calleeDescription.sdp !== callState.lastAnswerSdp) {
+        try {
           await callState.pc.setRemoteDescription(new RTCSessionDescription(data.calleeDescription));
+          callState.lastAnswerSdp = data.calleeDescription.sdp;
           callState.remoteDescSet = true;
           for (const c of callState.pendingCandidates) {
             try { await callState.pc.addIceCandidate(new RTCIceCandidate(c)); } catch(e) {}
           }
           callState.pendingCandidates = [];
-        }
-      } catch (e) {}
+        } catch (e) {}
+      }
     }
+
     if (callState.role === 'caller' && data.calleeCandidates && callState.pc) {
       Object.values(data.calleeCandidates).forEach(async (cand) => {
         if (callState.remoteDescSet) {
@@ -2784,10 +2849,12 @@ function listenToDirectCall(callDocRef) {
         }
       });
     }
+
     if (callState.role === 'callee' && data.callerDescription && callState.pc) {
-      try {
-        if (!callState.remoteDescSet) {
+      if (data.callerDescription.sdp && data.callerDescription.sdp !== callState.lastOfferSdp) {
+        try {
           await callState.pc.setRemoteDescription(new RTCSessionDescription(data.callerDescription));
+          callState.lastOfferSdp = data.callerDescription.sdp;
           callState.remoteDescSet = true;
           for (const c of callState.pendingCandidates) {
             try { await callState.pc.addIceCandidate(new RTCIceCandidate(c)); } catch(e) {}
@@ -2796,9 +2863,10 @@ function listenToDirectCall(callDocRef) {
           const answer = await callState.pc.createAnswer();
           await callState.pc.setLocalDescription(answer);
           await update(callDocRef, { calleeDescription: { type: answer.type, sdp: answer.sdp } });
-        }
-      } catch (e) {}
+        } catch (e) {}
+      }
     }
+
     if (callState.role === 'callee' && data.callerCandidates && callState.pc) {
       Object.values(data.callerCandidates).forEach(async (cand) => {
         if (callState.remoteDescSet) {
@@ -2817,12 +2885,18 @@ function handleRemoteTrack(track, stream) {
   else callState.remoteStream.addTrack(track);
 
   if (track.kind === 'video') {
-    const remoteVideo = document.getElementById('cpRemoteVideo');
-    const videoBox = document.getElementById('cpVideoBox');
-    const avatarWrap = document.getElementById('cpAvatarWrap');
-    if (remoteVideo) { remoteVideo.srcObject = callState.remoteStream; remoteVideo.play().catch(() => {}); }
-    if (videoBox) videoBox.classList.add('active');
-    if (avatarWrap) avatarWrap.style.display = 'none';
+    syncRemoteVideoDisplay(callState.remoteStream);
+    track.onunmute = () => { syncRemoteVideoDisplay(callState.remoteStream); };
+    track.onended = () => {
+      const localPip = document.getElementById('cpLocalPip');
+      const hasLocal = !!(localPip && localPip.classList.contains('active'));
+      if (!hasLocal) {
+        const videoBox = document.getElementById('cpVideoBox');
+        const avatarWrap = document.getElementById('cpAvatarWrap');
+        if (videoBox) videoBox.classList.remove('active');
+        if (avatarWrap) avatarWrap.style.display = 'block';
+      }
+    };
   } else {
     attachRemoteAudioElement(callState.remoteStream);
   }
@@ -2854,6 +2928,7 @@ async function initPeerConnectionForCaller(callDocRef) {
   };
   const offer = await pc.createOffer();
   await pc.setLocalDescription(offer);
+  callState.lastOfferSdp = offer.sdp;
   await update(callDocRef, { callerDescription: { type: offer.type, sdp: offer.sdp } });
 }
 
@@ -2883,6 +2958,7 @@ async function initPeerConnectionForCallee(callDocRef, callerDesc) {
   };
   if (callerDesc) {
     await pc.setRemoteDescription(new RTCSessionDescription(callerDesc));
+    callState.lastOfferSdp = callerDesc.sdp;
     callState.remoteDescSet = true;
     for (const c of callState.pendingCandidates) {
       try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch(e) {}
@@ -2934,8 +3010,10 @@ document.getElementById('icAcceptBtn').addEventListener('click', async () => {
   callState = {
     active: true, mode: 'direct', role: 'callee', chatId: data.chatId, peerUid: data.fromUid, sessionId: data.sessionId || '',
     pc: null, localStream: null, remoteStream: null,
-    micEnabled: true, camEnabled: false, pendingCandidates: [], callDocRef: docRef,
-    unsub: null, isMinimized: false, connected: false, remoteDescSet: false
+    micEnabled: true, camEnabled: false, facingMode: 'user',
+    pendingCandidates: [], callDocRef: docRef,
+    unsub: null, isMinimized: false, connected: false,
+    remoteDescSet: false, lastOfferSdp: null, lastAnswerSdp: null, lastRenegotiateAt: 0, makingOffer: false
   };
   syncCamButtonUI(false);
 
@@ -3044,27 +3122,39 @@ document.getElementById('cpMicBtn').addEventListener('click', async () => {
   document.getElementById('cpMicBtn').innerHTML = callState.micEnabled ? iconMic(22, '#fff') : iconMicOff(22, '#fff');
 });
 
-/* カメラ切替（ズーム機能は含まない） */
+/* カメラ切替（内カメ反転・外カメ非反転・再ネゴシエーション対応） */
 document.getElementById('cpCamBtn').addEventListener('click', async () => {
   if (groupCallState.active) {
     const nextCam = !groupCallState.camEnabled;
     if (nextCam) {
       try {
-        const camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+        const facing = groupCallState.facingMode || 'user';
+        const camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing }, audio: false });
         const vTrack = camStream.getVideoTracks()[0];
         if (!vTrack || !groupCallState.localStream) return;
+        const settings = vTrack.getSettings ? vTrack.getSettings() : {};
+        const actualFacing = settings.facingMode || facing;
+        groupCallState.facingMode = actualFacing;
+
         groupCallState.localStream.getVideoTracks().forEach(t => { groupCallState.localStream.removeTrack(t); t.stop(); });
         groupCallState.localStream.addTrack(vTrack);
-        for (const entry of Object.values(groupCallState.peers)) {
+
+        for (const [peerUid, entry] of Object.entries(groupCallState.peers)) {
           if (entry && entry.pc) {
             const sender = entry.pc.getSenders().find(s => s.track && s.track.kind === 'video');
-            if (sender) await sender.replaceTrack(vTrack).catch(() => {});
-            else entry.pc.addTrack(vTrack, groupCallState.localStream);
+            if (sender) {
+              await sender.replaceTrack(vTrack).catch(() => {});
+            } else {
+              entry.pc.addTrack(vTrack, groupCallState.localStream);
+            }
+            if (currentUser.uid < peerUid) {
+              await sendGroupOfferToPeer(peerUid, entry.pc);
+            }
           }
         }
         groupCallState.camEnabled = true;
         syncCamButtonUI(true);
-        syncLocalVideoPreview(groupCallState.localStream, true);
+        syncLocalVideoPreview(groupCallState.localStream, true, actualFacing);
       } catch (e) {
         showBanner('カメラを起動できませんでした');
       }
@@ -3074,7 +3164,7 @@ document.getElementById('cpCamBtn').addEventListener('click', async () => {
       }
       groupCallState.camEnabled = false;
       syncCamButtonUI(false);
-      syncLocalVideoPreview(null, false);
+      syncLocalVideoPreview(null, false, groupCallState.facingMode);
     }
     return;
   }
@@ -3083,20 +3173,30 @@ document.getElementById('cpCamBtn').addEventListener('click', async () => {
   const nextCam = !callState.camEnabled;
   if (nextCam) {
     try {
-      const camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+      const facing = callState.facingMode || 'user';
+      const camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing }, audio: false });
       const vTrack = camStream.getVideoTracks()[0];
       if (!vTrack) return;
+      const settings = vTrack.getSettings ? vTrack.getSettings() : {};
+      const actualFacing = settings.facingMode || facing;
+      callState.facingMode = actualFacing;
+
       if (!callState.localStream) callState.localStream = new MediaStream();
       callState.localStream.getVideoTracks().forEach(t => { callState.localStream.removeTrack(t); t.stop(); });
       callState.localStream.addTrack(vTrack);
+
       if (callState.pc) {
         const sender = callState.pc.getSenders().find(s => s.track && s.track.kind === 'video');
-        if (sender) await sender.replaceTrack(vTrack).catch(() => {});
-        else callState.pc.addTrack(vTrack, callState.localStream);
+        if (sender) {
+          await sender.replaceTrack(vTrack).catch(() => {});
+        } else {
+          callState.pc.addTrack(vTrack, callState.localStream);
+        }
+        await renegotiateDirectCall();
       }
       callState.camEnabled = true;
       syncCamButtonUI(true);
-      syncLocalVideoPreview(callState.localStream, true);
+      syncLocalVideoPreview(callState.localStream, true, actualFacing);
     } catch (e) {
       showBanner('カメラを起動できませんでした');
     }
@@ -3106,7 +3206,7 @@ document.getElementById('cpCamBtn').addEventListener('click', async () => {
     }
     callState.camEnabled = false;
     syncCamButtonUI(false);
-    syncLocalVideoPreview(null, false);
+    syncLocalVideoPreview(null, false, callState.facingMode);
   }
 });
 
@@ -4247,8 +4347,11 @@ async function initializeMainApp() {
     if (snap.exists()) {
       snap.forEach(c => { const val = c.val(); if (val) nextChats[c.key] = Object.assign({ id: c.key }, val); });
     }
-    chatsCache = nextChats;
-    Object.keys(nextChats).forEach(chatId => { attachChatLatestListener(chatId); handleNewLatest(chatId, nextChats[chatId]); });
+    Object.keys(nextChats).forEach(chatId => {
+      chatsCache[chatId] = Object.assign({}, chatsCache[chatId] || {}, nextChats[chatId]);
+      attachChatLatestListener(chatId);
+      handleNewLatest(chatId, nextChats[chatId]);
+    });
     syncProfileListenersForChats();
     syncPresenceListenersForChats();
     renderChatList();
