@@ -461,7 +461,7 @@ body.has-custom-bg .chat-messages-wrap {
 #incomingCallOverlay .ic-btn.reject { background: linear-gradient(135deg, #dc2626, #991b1b); box-shadow: 0 4px 20px rgba(220,38,38,0.5); }
 
 /* 通話パネル（カメラ＆ズーム対応・1対1・グループ共通） */
-#callPanel { position: fixed; bottom: 20px; right: 20px; width: 360px; max-width: calc(100vw - 24px); background: #0f172a; border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,0.65); z-index: 34000; overflow: hidden; display: none; flex-direction: column; color: #fff; border: 2px solid #dc2626; }
+#callPanel { position: fixed; bottom: 20px; right: 20px; width: 380px; max-width: calc(100vw - 24px); background: #0f172a; border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,0.65); z-index: 34000; overflow: hidden; display: none; flex-direction: column; color: #fff; border: 2px solid #dc2626; }
 #callPanel.show { display: flex; }
 #callPanel.minimized { width: 210px; }
 #callPanel.minimized .cp-status-bar, #callPanel.minimized .cp-group-members, #callPanel.minimized .cp-zoom-bar, #callPanel.minimized .cp-video-stage { display: none; }
@@ -472,7 +472,7 @@ body.has-custom-bg .chat-messages-wrap {
 .cp-video-stage {
   position: relative;
   width: 100%;
-  height: 220px;
+  height: 240px;
   background: #020617;
   overflow: hidden;
   display: none;
@@ -486,13 +486,14 @@ body.has-custom-bg .chat-messages-wrap {
   object-fit: cover;
   transform-origin: center center;
   transition: transform 0.12s ease-out;
+  background: #020617;
 }
 .cp-local-video-wrap {
   position: absolute;
   bottom: 10px;
   right: 10px;
-  width: 96px;
-  height: 120px;
+  width: 100px;
+  height: 124px;
   border-radius: 10px;
   overflow: hidden;
   border: 2px solid #38bdf8;
@@ -537,9 +538,9 @@ body.has-custom-bg .chat-messages-wrap {
   cursor: pointer;
 }
 
-#callPanel .cp-body { position: relative; background: linear-gradient(135deg, #1e293b, #0f172a); padding: 18px 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+#callPanel .cp-body { position: relative; background: linear-gradient(135deg, #1e293b, #0f172a); padding: 14px 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
 #callPanel.minimized .cp-body { padding: 10px; flex-direction: row; gap: 10px; }
-#callPanel .cp-avatar-wrap { position: relative; width: 76px; height: 76px; flex-shrink: 0; }
+#callPanel .cp-avatar-wrap { position: relative; width: 68px; height: 68px; flex-shrink: 0; }
 #callPanel.minimized .cp-avatar-wrap { width: 36px; height: 36px; }
 #callPanel .cp-avatar-wrap img { width: 100%; height: 100%; border-radius: 50%; border: 3px solid #38bdf8; object-fit: cover; }
 #callPanel .cp-avatar-wrap.ringing img { animation: cpRing 1.5s ease-in-out infinite; }
@@ -802,12 +803,10 @@ body.has-custom-bg .chat-messages-wrap {
           </svg>
           チャット
         </button>
-        <!-- ★ 管理者限定：天候ボタン（一般ユーザーには非表示） -->
         <button id="weatherBtn" class="weather-btn" style="display:none;" title="天候エフェクト（管理者）">
           <span id="weatherBtnIcon">❄️</span>
           <span id="weatherBtnLabel">天候</span>
         </button>
-        <!-- 管理者限定：全体背景変更ボタン -->
         <button id="bgAdminBtn" class="bg-admin-btn" style="display:none;" title="全体背景を設定（管理者）">
           🖼️ 背景
         </button>
@@ -1966,7 +1965,7 @@ document.getElementById('groupMembersCloseBtn').addEventListener('click', () => 
 document.getElementById('groupMembersModal').addEventListener('click', (e) => { if (e.target.id === 'groupMembersModal') document.getElementById('groupMembersModal').classList.add('hidden'); });
 
 /* ============================================================
-   ★ 通知エンジン（新規メッセージ・着信通知を確実に届ける）
+   ★ 通知エンジン（新規メッセージの最新内容を確実に通知）
    ============================================================ */
 const notificationAudioCtx = {
   ctx: null, unlocked: false,
@@ -2022,7 +2021,6 @@ function requestNotificationPermission() {
   }).catch(() => {});
 }
 
-// ユーザー操作のたびに通知許可を自動確保＆AudioContext解錠
 ['click', 'keydown', 'touchstart'].forEach(ev => {
   window.addEventListener(ev, () => {
     notificationAudioCtx.init();
@@ -2051,7 +2049,6 @@ function showDesktopNotification(title, body, tag = 'sikunai-chat-notif') {
     n.onclick = () => {
       try {
         window.focus();
-        if (document.hidden && window.open) window.focus();
         n.close();
       } catch (e) {}
     };
@@ -2091,7 +2088,8 @@ let callState = {
   pc: null, localStream: null, remoteStream: null,
   micEnabled: true, camEnabled: false, facingMode: 'user', zoomLevel: 1.0,
   pendingCandidates: [], callDocRef: null,
-  unsub: null, isMinimized: false, connected: false, remoteDescSet: false
+  unsub: null, isMinimized: false, connected: false, remoteDescSet: false,
+  lastRenegotiateAt: 0
 };
 
 let groupCallState = {
@@ -2150,6 +2148,60 @@ function updateVideoStageUI(hasVideo) {
   }
 }
 
+// 相手の映像トラックを確実に cpRemoteVideo に結びつけるヘルパー
+function attachRemoteTrackToStage(track, streamFromEvent) {
+  const combinedStream = new MediaStream();
+  if (streamFromEvent && streamFromEvent.getVideoTracks().length > 0) {
+    streamFromEvent.getVideoTracks().forEach(t => combinedStream.addTrack(t));
+  } else if (track && track.kind === 'video') {
+    combinedStream.addTrack(track);
+  }
+  if (combinedStream.getVideoTracks().length === 0) return;
+
+  const remoteVid = document.getElementById('cpRemoteVideo');
+  if (remoteVid) {
+    remoteVid.srcObject = combinedStream;
+    remoteVid.muted = false;
+    remoteVid.play().catch(() => {
+      remoteVid.muted = true;
+      remoteVid.play().catch(() => {});
+    });
+    updateVideoStageUI(true);
+    applyCameraZoom(callState.zoomLevel || groupCallState.zoomLevel || 1.0);
+  }
+  if (track) {
+    track.onended = () => {
+      const localHasCam = groupCallState.active ? groupCallState.camEnabled : callState.camEnabled;
+      if (!localHasCam) updateVideoStageUI(false);
+    };
+  }
+}
+
+// 1対1通話のSDP再ネゴシエーション（発信側・着信側どちらがカメラをONにしても相手へ映像を送信）
+async function renegotiateDirectCall(pc, targetUid, sessionId, role) {
+  if (!pc || !targetUid || !sessionId) return;
+  try {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    const now = Date.now();
+    callState.lastRenegotiateAt = now;
+    if (role === 'caller') {
+      await update(ref(db, `calls1to1/${targetUid}/${sessionId}`), {
+        callerDescription: { type: offer.type, sdp: offer.sdp },
+        renegotiateAt: now,
+        renegotiateFrom: currentUser?.uid || ''
+      });
+    } else {
+      // 着信側（callee）がカメラをONにした場合も callerDescription 経由で offer を送る
+      await update(ref(db, `calls1to1/${currentUser.uid}/${sessionId}`), {
+        callerDescription: { type: offer.type, sdp: offer.sdp },
+        renegotiateAt: now,
+        renegotiateFrom: currentUser?.uid || ''
+      });
+    }
+  } catch (e) {}
+}
+
 async function toggleCameraInCall(forceEnable = null) {
   const isGroup = groupCallState.active;
   const isDirect = callState.active;
@@ -2182,17 +2234,31 @@ async function toggleCameraInCall(forceEnable = null) {
 
       if (isGroup) {
         groupCallState.camEnabled = true;
-        Object.values(groupCallState.peers).forEach(entry => {
+        for (const [peerUid, entry] of Object.entries(groupCallState.peers)) {
           const sender = entry.pc.getSenders().find(s => s.track && s.track.kind === 'video');
-          if (sender) sender.replaceTrack(videoTrack).catch(() => {});
-          else if (localStream) entry.pc.addTrack(videoTrack, localStream);
-        });
+          if (sender) {
+            await sender.replaceTrack(videoTrack).catch(() => {});
+          } else if (localStream) {
+            entry.pc.addTrack(videoTrack, localStream);
+            const offer = await entry.pc.createOffer();
+            await entry.pc.setLocalDescription(offer);
+            await sendGroupCallSignal(peerUid, { type: 'offer', sdp: { type: offer.type, sdp: offer.sdp } });
+          }
+        }
       } else {
         callState.camEnabled = true;
         if (callState.pc && localStream) {
           const sender = callState.pc.getSenders().find(s => s.track && s.track.kind === 'video');
-          if (sender) sender.replaceTrack(videoTrack).catch(() => {});
-          else callState.pc.addTrack(videoTrack, localStream);
+          let addedNew = false;
+          if (sender) {
+            await sender.replaceTrack(videoTrack).catch(() => {});
+          } else {
+            callState.pc.addTrack(videoTrack, localStream);
+            addedNew = true;
+          }
+          if (addedNew && callState.peerUid && callState.sessionId) {
+            await renegotiateDirectCall(callState.pc, callState.peerUid, callState.sessionId, callState.role);
+          }
         }
       }
 
@@ -2422,17 +2488,11 @@ async function createGroupPeerConnection(peerUid, isInitiator) {
   groupCallState.localStream.getTracks().forEach(track => pc.addTrack(track, groupCallState.localStream));
 
   pc.ontrack = (e) => {
-    if (!e.streams || !e.streams[0]) return;
-    const track = e.track;
-    if (track && track.kind === 'video') {
-      const remoteVid = document.getElementById('cpRemoteVideo');
-      if (remoteVid) {
-        remoteVid.srcObject = e.streams[0];
-        remoteVid.play().catch(() => {});
-        updateVideoStageUI(true);
-      }
+    const remoteStream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
+    if (e.track && e.track.kind === 'video') {
+      attachRemoteTrackToStage(e.track, remoteStream);
     } else {
-      audioEl.srcObject = e.streams[0];
+      audioEl.srcObject = remoteStream;
       audioEl.play().catch(() => {});
     }
   };
@@ -2521,7 +2581,7 @@ async function endGroupCall(notifyDb = true) {
   updateChatHeader();
 }
 
-// 1対1着信監視（通知音・デスクトップ通知・オーバーレイ）
+// 1対1着信監視
 let incomingCallData = null;
 let notifiedIncomingCallIds = new Set();
 function initIncomingCallListener() {
@@ -2572,20 +2632,20 @@ async function startOutgoingCall(chatId, peerUid) {
       active: true, mode: 'direct', role: 'caller', chatId, peerUid, sessionId,
       pc, localStream: stream, remoteStream: new MediaStream(),
       micEnabled: true, camEnabled: false, facingMode: 'user', zoomLevel: 1.0,
-      pendingCandidates: [], callDocRef, unsub: null, isMinimized: false, connected: false, remoteDescSet: false
+      pendingCandidates: [], callDocRef, unsub: null, isMinimized: false, connected: false, remoteDescSet: false,
+      lastRenegotiateAt: 0
     };
 
     pc.ontrack = (e) => {
-      if (!e.streams || !e.streams[0]) return;
+      const incomingTrackStream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
       if (e.track && e.track.kind === 'video') {
-        const remoteVid = document.getElementById('cpRemoteVideo');
-        if (remoteVid) {
-          remoteVid.srcObject = e.streams[0];
-          remoteVid.play().catch(() => {});
-          updateVideoStageUI(true);
-        }
+        attachRemoteTrackToStage(e.track, incomingTrackStream);
       } else {
-        e.streams[0].getAudioTracks().forEach(t => callState.remoteStream.addTrack(t));
+        incomingTrackStream.getAudioTracks().forEach(t => {
+          if (!callState.remoteStream.getTracks().some(rt => rt.id === t.id)) {
+            callState.remoteStream.addTrack(t);
+          }
+        });
         remoteAudioEl.srcObject = callState.remoteStream;
       }
     };
@@ -2623,9 +2683,20 @@ async function startOutgoingCall(chatId, peerUid) {
         showBanner(data.status === 'rejected' ? '通話が拒否されました' : '通話が終了しました');
         endCurrentCall(false); return;
       }
-      if (data.calleeDescription && !callState.remoteDescSet) {
+      // 相手側がカメラをONにして再ネゴシエーション（offer更新）を送ってきた場合
+      if (data.renegotiateAt && data.renegotiateFrom && data.renegotiateFrom !== currentUser.uid && data.renegotiateAt !== callState.lastRenegotiateAt && data.callerDescription && data.callerDescription.type === 'offer') {
+        callState.lastRenegotiateAt = data.renegotiateAt;
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription(data.callerDescription));
+          const reAnswer = await pc.createAnswer();
+          await pc.setLocalDescription(reAnswer);
+          await update(callDocRef, { calleeDescription: { type: reAnswer.type, sdp: reAnswer.sdp } });
+        } catch (err) {}
+      } else if (data.calleeDescription && (!callState.remoteDescSet || pc.signalingState === 'have-local-offer')) {
         callState.remoteDescSet = true;
-        await pc.setRemoteDescription(new RTCSessionDescription(data.calleeDescription));
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription(data.calleeDescription));
+        } catch (err) {}
         document.getElementById('cpAvatarWrap').classList.remove('ringing');
         document.getElementById('cpStatus').textContent = '通話中';
         document.getElementById('cpStatusBar').textContent = '接続完了';
@@ -2666,19 +2737,19 @@ document.getElementById('icAcceptBtn').addEventListener('click', async () => {
       active: true, mode: 'direct', role: 'callee', chatId: data.chatId, peerUid: data.fromUid, sessionId: data.sessionId,
       pc, localStream: stream, remoteStream: new MediaStream(),
       micEnabled: true, camEnabled: false, facingMode: 'user', zoomLevel: 1.0,
-      pendingCandidates: [], callDocRef, unsub: null, isMinimized: false, connected: true, remoteDescSet: true
+      pendingCandidates: [], callDocRef, unsub: null, isMinimized: false, connected: true, remoteDescSet: true,
+      lastRenegotiateAt: data.renegotiateAt || 0
     };
     pc.ontrack = (e) => {
-      if (!e.streams || !e.streams[0]) return;
+      const incomingTrackStream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
       if (e.track && e.track.kind === 'video') {
-        const remoteVid = document.getElementById('cpRemoteVideo');
-        if (remoteVid) {
-          remoteVid.srcObject = e.streams[0];
-          remoteVid.play().catch(() => {});
-          updateVideoStageUI(true);
-        }
+        attachRemoteTrackToStage(e.track, incomingTrackStream);
       } else {
-        e.streams[0].getAudioTracks().forEach(t => callState.remoteStream.addTrack(t));
+        incomingTrackStream.getAudioTracks().forEach(t => {
+          if (!callState.remoteStream.getTracks().some(rt => rt.id === t.id)) {
+            callState.remoteStream.addTrack(t);
+          }
+        });
         remoteAudioEl.srcObject = callState.remoteStream;
       }
     };
@@ -2708,6 +2779,20 @@ document.getElementById('icAcceptBtn').addEventListener('click', async () => {
       if (!snap.exists()) { endCurrentCall(false); return; }
       const d = snap.val();
       if (d.status === 'ended') { showBanner('通話が終了しました'); endCurrentCall(false); return; }
+      // 相手側（caller）がカメラをONにして再ネゴシエーションを送ってきた場合
+      if (d.renegotiateAt && d.renegotiateFrom && d.renegotiateFrom !== currentUser.uid && d.renegotiateAt !== callState.lastRenegotiateAt && d.callerDescription && d.callerDescription.type === 'offer') {
+        callState.lastRenegotiateAt = d.renegotiateAt;
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription(d.callerDescription));
+          const reAnswer = await pc.createAnswer();
+          await pc.setLocalDescription(reAnswer);
+          await update(callDocRef, { calleeDescription: { type: reAnswer.type, sdp: reAnswer.sdp } });
+        } catch (err) {}
+      } else if (d.calleeDescription && pc.signalingState === 'have-local-offer') {
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription(d.calleeDescription));
+        } catch (err) {}
+      }
       if (d.callerCandidates) {
         for (const [k, cand] of Object.entries(d.callerCandidates)) {
           if (!callState.pendingCandidates.includes(k)) {
@@ -2741,7 +2826,8 @@ async function endCurrentCall(notifyDb = true) {
     active: false, mode: 'direct', role: null, chatId: null, peerUid: null, sessionId: null,
     pc: null, localStream: null, remoteStream: null, micEnabled: true, camEnabled: false,
     facingMode: 'user', zoomLevel: 1.0, pendingCandidates: [], callDocRef: null,
-    unsub: null, isMinimized: false, connected: false, remoteDescSet: false
+    unsub: null, isMinimized: false, connected: false, remoteDescSet: false,
+    lastRenegotiateAt: 0
   };
   document.getElementById('callPanel').classList.remove('show');
   updateChatHeader();
@@ -2918,10 +3004,28 @@ function handleNewLatest(chatId, data) {
     saveJson(UNREAD_STORAGE_KEY, unreadCounts);
     if (chatId === currentChatId) unreadInChat++;
     const senderProfile = getProfileForUid(lastSender);
-    const chatObj = chatsCache[chatId];
+    const chatObj = data || chatsCache[chatId];
     let notifTitle = senderProfile.nickname;
     if (chatObj && chatObj.type === 'group' && chatObj.name) notifTitle = `${chatObj.name}（${senderProfile.nickname}）`;
-    fireNotification(chatId, notifTitle, chatObj ? chatObj.lastMessage : '', false);
+
+    const latestMsgQuery = query(ref(db, `chatMessages/${chatId}`), orderByChild('createdAt'), limitToLast(1));
+    get(latestMsgQuery).then((msgSnap) => {
+      let latestBody = (chatObj && chatObj.lastMessage) || '';
+      if (msgSnap.exists()) {
+        msgSnap.forEach((child) => {
+          const m = child.val();
+          if (m) {
+            if (m.content) latestBody = m.content;
+            else if (m.sticker) latestBody = '[スタンプ]';
+            else if (m.file) latestBody = '[画像]';
+          }
+        });
+      }
+      fireNotification(chatId, notifTitle, latestBody, false);
+    }).catch(() => {
+      fireNotification(chatId, notifTitle, (chatObj && chatObj.lastMessage) || '', false);
+    });
+
     renderChatList();
     updateScrollButton();
   }
@@ -4397,7 +4501,6 @@ onAuthStateChanged(auth, async (user) => {
   if (lockSnap.exists() && lockSnap.val().active && !isAdmin(user.email)) { executePrivateModeBlock(); return; }
 
   const admin = isAdmin(user.email);
-  // ★ 管理者だけが天候ボタンを表示できるように制御
   document.getElementById('weatherBtn').style.display = admin ? 'flex' : 'none';
   document.getElementById('bgAdminBtn').style.display = admin ? 'flex' : 'none';
   announceBtn.style.display = admin ? 'flex' : 'none';
