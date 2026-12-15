@@ -2397,6 +2397,13 @@ function refreshCallStageVisibility(hasLocalVideo, hasRemoteVideo) {
   }
 }
 
+function hasLiveRemoteVideoTrack(remoteVideo) {
+  if (!remoteVideo || !remoteVideo.srcObject) return false;
+  return remoteVideo.srcObject.getVideoTracks().some(
+    t => t.readyState === 'live' && t.enabled && !t.muted
+  );
+}
+
 function syncLocalVideoPreview(stream, enabled, facing = 'user') {
   const localPip = document.getElementById('cpLocalPip');
   const localVideo = document.getElementById('cpLocalVideo');
@@ -2416,7 +2423,7 @@ function syncLocalVideoPreview(stream, enabled, facing = 'user') {
   }
 
   const remoteVideo = document.getElementById('cpRemoteVideo');
-  const hasRemote = !!(remoteVideo && remoteVideo.srcObject && remoteVideo.srcObject.getVideoTracks().some(t => t.readyState === 'live' && !t.muted));
+  const hasRemote = hasLiveRemoteVideoTrack(remoteVideo);
   refreshCallStageVisibility(active, hasRemote);
 }
 
@@ -2425,7 +2432,7 @@ function syncRemoteVideoDisplay(stream, forceActive = false) {
   const localPip = document.getElementById('cpLocalPip');
   if (!remoteVideo || !stream) return;
 
-  const vTracks = stream.getVideoTracks().filter(t => t.readyState === 'live');
+  const vTracks = stream.getVideoTracks().filter(t => t.readyState === 'live' && !t.muted);
   const hasVideo = forceActive || vTracks.length > 0;
 
   if (hasVideo) {
@@ -2442,7 +2449,9 @@ function syncRemoteVideoDisplay(stream, forceActive = false) {
       });
     }
   } else {
-    remoteVideo.srcObject = null;
+    if (remoteVideo.srcObject) {
+      remoteVideo.srcObject = null;
+    }
   }
 
   const hasLocal = !!(localPip && localPip.classList.contains('active'));
@@ -2880,7 +2889,8 @@ async function renegotiateDirectCall() {
     await update(callState.callDocRef, {
       callerDescription: { type: offer.type, sdp: offer.sdp },
       renegotiateAt: now,
-      callerCamEnabled: !!callState.camEnabled
+      callerCamEnabled: callState.role === 'caller' ? !!callState.camEnabled : undefined,
+      calleeCamEnabled: callState.role === 'callee' ? !!callState.camEnabled : undefined
     });
   } catch (e) {}
   finally {
@@ -2933,13 +2943,16 @@ async function setupDirectPeerConnection() {
     }
 
     if (event.track.kind === 'video') {
-      callState.remoteCamActive = true;
-      syncRemoteVideoDisplay(callState.remoteStream, true);
-      document.getElementById('cpStatusBar').textContent = '相手のカメラ映像を受信中';
+      callState.remoteCamActive = !event.track.muted;
+      syncRemoteVideoDisplay(callState.remoteStream, callState.remoteCamActive);
+      if (callState.remoteCamActive) {
+        document.getElementById('cpStatusBar').textContent = '相手のカメラ映像を受信中';
+      }
 
       event.track.onunmute = () => {
         callState.remoteCamActive = true;
         syncRemoteVideoDisplay(callState.remoteStream, true);
+        document.getElementById('cpStatusBar').textContent = '相手のカメラ映像を受信中';
       };
       event.track.onmute = () => {
         const hasLiveVideo = callState.remoteStream.getVideoTracks().some(t => t.readyState === 'live' && !t.muted);
@@ -2949,7 +2962,7 @@ async function setupDirectPeerConnection() {
         }
       };
       event.track.onended = () => {
-        const hasLiveVideo = callState.remoteStream.getVideoTracks().some(t => t.readyState === 'live');
+        const hasLiveVideo = callState.remoteStream.getVideoTracks().some(t => t.readyState === 'live' && !t.muted);
         if (!hasLiveVideo) {
           callState.remoteCamActive = false;
           syncRemoteVideoDisplay(callState.remoteStream, false);
@@ -3069,7 +3082,7 @@ function listenToDirectCall(callDocRef) {
     // 相手がカメラをオフにした場合の同期表示
     const remoteCamFlag = callState.role === 'caller' ? data.calleeCamEnabled : data.callerCamEnabled;
     if (remoteCamFlag === false) {
-      const liveTracks = callState.remoteStream ? callState.remoteStream.getVideoTracks().filter(t => t.readyState === 'live') : [];
+      const liveTracks = callState.remoteStream ? callState.remoteStream.getVideoTracks().filter(t => t.readyState === 'live' && !t.muted) : [];
       if (liveTracks.length === 0) {
         callState.remoteCamActive = false;
         syncRemoteVideoDisplay(callState.remoteStream, false);
@@ -3291,7 +3304,8 @@ document.getElementById('cpCamBtn').addEventListener('click', async () => {
         if (callState.pc) {
           attachLocalTracksToPeerConnection(callState.pc, callState.localStream);
           if (callState.callDocRef) {
-            await update(callState.callDocRef, { callerCamEnabled: true, calleeCamEnabled: true }).catch(() => {});
+            const camField = callState.role === 'caller' ? 'callerCamEnabled' : 'calleeCamEnabled';
+            await update(callState.callDocRef, { [camField]: true }).catch(() => {});
           }
           if (callState.role === 'caller') {
             await renegotiateDirectCall();
@@ -3312,9 +3326,8 @@ document.getElementById('cpCamBtn').addEventListener('click', async () => {
         const vSender = callState.pc.getSenders().find(s => s.track && s.track.kind === 'video');
         if (vSender) vSender.replaceTrack(null).catch(() => {});
         if (callState.callDocRef) {
-          await update(callState.callDocRef, {
-            [callState.role === 'caller' ? 'callerCamEnabled' : 'calleeCamEnabled']: false
-          }).catch(() => {});
+          const camField = callState.role === 'caller' ? 'callerCamEnabled' : 'calleeCamEnabled';
+          await update(callState.callDocRef, { [camField]: false }).catch(() => {});
         }
         if (callState.role === 'caller') {
           await renegotiateDirectCall();
