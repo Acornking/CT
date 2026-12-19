@@ -345,7 +345,7 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .story-nav-left { left: 0; }
 .story-nav-right { right: 0; }
 
-/* ストーリー表示ステージ（画像の上に文字が被らない縦積みレイアウト） */
+/* ストーリー表示ステージ */
 #storyStageContent {
   width: 100%;
   height: 100%;
@@ -563,7 +563,7 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 #callPanel.minimized .cp-body { padding: 10px; flex-direction: row; gap: 10px; }
 .cp-video-box { position: relative; width: 100%; aspect-ratio: 16/10; background: #000; border-radius: 12px; overflow: hidden; display: none; align-items: center; justify-content: center; }
 .cp-video-box.active { display: flex; }
-.cp-video-box video#cpRemoteVideo { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; z-index: 1; }
+.cp-video-box video#cpRemoteVideo { width: 100%; height: 100%; object-fit: cover; background: #000; display: block; z-index: 1; }
 .cp-remote-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #94a3b8; font-size: 12px; background: rgba(15, 23, 42, 0.78); z-index: 2; }
 .cp-remote-placeholder img { width: 56px; height: 56px; border-radius: 50%; border: 2px solid #38bdf8; object-fit: cover; }
 .cp-remote-placeholder.hidden { display: none; }
@@ -1216,7 +1216,7 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
   </div>
 </div>
 
-<!-- ストーリー投稿モーダル（画像添付＋画像の下に文字が表示されるプレビュー付き） -->
+<!-- ストーリー投稿モーダル -->
 <div id="storyPostModal" class="modal-backdrop hidden">
   <div class="modal-content">
     <h3 style="font-size:17px;font-weight:700;margin:0 0 12px;color:#0369a1;">🎄 ストーリーを投稿</h3>
@@ -1458,10 +1458,12 @@ let emergencyState = { active: false };
 let emergencyEnforcerInterval = null, emergencyExiting = false;
 let storiesCache = {};
 let currentStoryUserId = null, currentStoryIndex = 0, currentStoryList = [], currentStoryIsArchive = false;
+let currentStoryLikes = {}; // 修正: 未定義だった変数を宣言
 let storyProgressRAF = null, storyStartTime = 0, storyDuration = 6000;
 let myArchivedStories = {};
 let pendingStoryFile = null, pendingStoryAudio = null, pendingStoryVideo = null;
 let currentStoryAudioEl = null, currentStoryVideoEl = null;
+let isSendingMessage = false; // 修正: Enterキー連打による二重送信防止フラグ
 let typingTimeout = null, isCurrentlyTyping = false;
 const TYPING_TIMEOUT_MS = 3000;
 let pendingMembers = [], editingMsgKey = null, openMenuKey = null, openMenuEl = null, openChatHeaderMenuEl = null, selectedAvatar = DEFAULT_AVATAR;
@@ -1621,6 +1623,35 @@ function sanitizeEmailKey(email) { return email ? String(email).toLowerCase().re
 function isUserOnline(uid) { if (!uid) return false; if (currentUser && uid === currentUser.uid) return true; const p = presenceCache[uid]; if (!p||!p.online) return false; if (p.lastChanged && (Date.now()-p.lastChanged) > PRESENCE_STALE_MS) return false; return true; }
 function getProfileForUid(uid) { if (!uid) return { nickname:'名無しさん', avatar:DEFAULT_AVATAR }; if (currentUser && uid === currentUser.uid) return { nickname: myProfile.nickname || '名無しさん', avatar: myProfile.avatar || DEFAULT_AVATAR, email: currentUser.email || '' }; const p = profilesCache[uid]; return p ? { nickname: p.nickname||'名無しさん', avatar: p.avatar||DEFAULT_AVATAR, email: p.email || '' } : { nickname:'名無しさん', avatar:DEFAULT_AVATAR, email: '' }; }
 
+/* クリップボードコピー（確実なコピー処理） */
+async function copyTextToClipboard(text) {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    ta.style.opacity = '0';
+    ta.setAttribute('readonly', '');
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch (e) {
+    return false;
+  }
+}
+
 function getChatPartnerUids() {
   const s = new Set();
   if (!currentUser) return s;
@@ -1636,6 +1667,7 @@ function getChatPartnerUids() {
 function canViewUserStories(uid) {
   if (!currentUser || !uid) return false;
   if (uid === currentUser.uid) return true;
+  if (isAdmin(currentUser.email)) return true;
   const partners = getChatPartnerUids();
   return partners.has(uid);
 }
@@ -2508,7 +2540,8 @@ document.getElementById('stickerUploadInput').addEventListener('change', (e) => 
 });
 
 async function sendStickerMessage(stickerObj) {
-  if (!currentUser || !currentChatId || !stickerObj) return;
+  if (!currentUser || !currentChatId || !stickerObj || isSendingMessage) return;
+  isSendingMessage = true;
   const sendBtn = document.getElementById('sendBtn'); sendBtn.disabled = true;
   try {
     const now = Date.now(); const msgRef = push(ref(db, `chatMessages/${currentChatId}`));
@@ -2524,7 +2557,7 @@ async function sendStickerMessage(stickerObj) {
     await pruneOldMessages(currentChatId);
     isNearBottom = true; scrollMessagesToBottom();
   } catch (e) { showBanner('スタンプの送信に失敗しました: ' + e.message); }
-  finally { sendBtn.disabled = false; }
+  finally { sendBtn.disabled = false; isSendingMessage = false; }
 }
 
 /* 通話エンジン */
@@ -2601,7 +2634,7 @@ function updateLocalMirrorClass(facing) {
 function hasLiveRemoteVideo() {
   const remoteVideo = document.getElementById('cpRemoteVideo');
   if (!remoteVideo || !remoteVideo.srcObject) return false;
-  return remoteVideo.srcObject.getVideoTracks().some(t => t.readyState === 'live' && t.enabled && !t.muted);
+  return remoteVideo.srcObject.getVideoTracks().some(t => t.readyState === 'live' && t.enabled);
 }
 
 function updateRemotePlaceholderUI() {
@@ -2679,6 +2712,7 @@ function syncRemoteVideoDisplay(stream) {
   if (remoteVideo.srcObject !== ms) {
     remoteVideo.srcObject = ms;
   }
+  remoteVideo.muted = true;
   remoteVideo.playsInline = true;
   remoteVideo.autoplay = true;
   refreshVideoContainerVisibility();
@@ -2794,6 +2828,7 @@ function attachDirectPcHandlers(pc, docPath, isCallerRole) {
       audioEl.play().catch(() => {});
     } else if (track.kind === 'video') {
       const vStream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([track]);
+      callState.remoteCamEnabled = true;
       syncRemoteVideoDisplay(vStream);
       track.onunmute = () => {
         callState.remoteCamEnabled = true;
@@ -2916,1894 +2951,1539 @@ async function startDirectCall(chatId, peerUid) {
     negotiating: false, queuedNegotiate: false,
     appliedOfferId: null, appliedAnswerId: null, appliedCandIds: new Set()
   };
-
-  showCallPanel('1対1通話', peerProfile.nickname, peerProfile.avatar, '発信中...');
-  await sendCallSystemMessage(chatId, `📞 ${myProfile.nickname} が通話を開始しました`, sessionId);
+  showCallPanel('通話', peerProfile.nickname, peerProfile.avatar, '呼び出し中...', false);
+  await sendCallSystemMessage(chatId, `📞 ${myProfile.nickname || '名無しさん'}が通話を開始しました`, sessionId);
 
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
     callState.localStream = stream;
     const pc = new RTCPeerConnection(ICE_SERVERS);
     callState.pc = pc;
-    stream.getTracks().forEach(t => pc.addTrack(t, stream));
+    stream.getAudioTracks().forEach(t => pc.addTrack(t, stream));
     ensureTransceiversForCall(pc);
     attachDirectPcHandlers(pc, callDocPath, true);
 
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    const offerId = 'off_init_' + Date.now();
-    callState.appliedOfferId = offerId;
-
     await set(callDocRef, {
-      chatId,
-      fromUid: currentUser.uid,
-      fromName: myProfile.nickname || '名無しさん',
-      fromAvatar: myProfile.avatar || DEFAULT_AVATAR,
-      toUid: peerUid,
-      status: 'ringing',
-      callerCam: false,
-      calleeCam: false,
-      offer: { id: offerId, fromUid: currentUser.uid, type: offer.type, sdp: offer.sdp, at: Date.now() },
-      createdAt: Date.now()
+      fromUid: currentUser.uid, fromName: myProfile.nickname || '名無しさん', fromAvatar: myProfile.avatar || DEFAULT_AVATAR,
+      toUid: peerUid, chatId, status: 'ringing', createdAt: Date.now(), callerCam: false, calleeCam: false
     });
+    await sendDirectOffer(pc, callDocPath);
 
     callState.unsub = onValue(callDocRef, async (snap) => {
-      if (!snap.exists()) { if (callState.active) endDirectCall(); return; }
+      if (!snap.exists()) { if (callState.active) endDirectCall(true); return; }
       const d = snap.val();
-      if (d.status === 'rejected' || d.status === 'ended') {
-        showBanner(d.status === 'rejected' ? '相手が通話を拒否しました' : '通話が終了しました');
-        endDirectCall(false);
-        return;
-      }
-
+      if (d.status === 'rejected' || d.status === 'ended') { showBanner(d.status === 'rejected' ? '相手が通話を拒否しました' : '通話が終了しました', false); endDirectCall(true); return; }
       if (typeof d.calleeCam === 'boolean') {
         callState.remoteCamEnabled = d.calleeCam;
         refreshVideoContainerVisibility();
       }
-
+      if (d.offer && d.offer.fromUid !== currentUser.uid) {
+        await handleIncomingDirectOffer(pc, callDocPath, d.offer);
+      }
       if (d.answer && d.answer.fromUid !== currentUser.uid) {
         await handleIncomingDirectAnswer(pc, d.answer);
       }
-
       if (d.calleeCandidates) {
-        for (const [cid, c] of Object.entries(d.calleeCandidates)) {
-          if (callState.appliedCandIds.has(cid)) continue;
-          callState.appliedCandIds.add(cid);
-          if (pc.remoteDescription) {
-            try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch(e) {}
-          } else {
-            callState.pendingCandidates.push(c);
-          }
-        }
-      }
-    }, () => {});
-  } catch (e) {
-    showBanner('マイクへのアクセスが許可されていません');
-    endDirectCall(true);
-  }
-}
-
-let incomingDirectCallData = null;
-function watchIncomingDirectCalls() {
-  if (!currentUser) return;
-  const myCallsRef = ref(db, `calls1to1/${currentUser.uid}`);
-  onValue(myCallsRef, (snap) => {
-    if (!snap.exists()) { hideIncomingCallUI(); return; }
-    let latestRinging = null;
-    snap.forEach(child => {
-      const s = child.val();
-      if (s && s.status === 'ringing' && s.toUid === currentUser.uid) {
-        if (!latestRinging || (s.createdAt || 0) > (latestRinging.createdAt || 0)) {
-          latestRinging = Object.assign({ sessionId: child.key }, s);
+        for (const [k, c] of Object.entries(d.calleeCandidates)) {
+          if (callState.appliedCandIds.has(k)) continue;
+          callState.appliedCandIds.add(k);
+          if (pc.remoteDescription) { try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch(e) {} }
+          else callState.pendingCandidates.push(c);
         }
       }
     });
-    if (latestRinging && !callState.active && !groupCallState.active) {
-      incomingDirectCallData = latestRinging;
-      showIncomingCallUI(latestRinging);
-    } else if (!latestRinging && incomingDirectCallData) {
-      hideIncomingCallUI();
-    }
-  }, () => {});
+  } catch (e) { showBanner('マイクにアクセスできません: ' + e.message); endDirectCall(); }
 }
 
-function showIncomingCallUI(data) {
-  document.getElementById('icAvatar').src = data.fromAvatar || DEFAULT_AVATAR;
-  document.getElementById('icName').textContent = data.fromName || '着信';
-  document.getElementById('icStatus').textContent = '1対1通話の着信...';
-  document.getElementById('incomingCallOverlay').classList.add('show');
-  notificationAudioCtx.play();
-}
-function hideIncomingCallUI() {
-  incomingDirectCallData = null;
+async function acceptDirectCall(sessionId, fromUid, chatId, callData) {
   document.getElementById('incomingCallOverlay').classList.remove('show');
-}
-
-document.getElementById('icRejectBtn').addEventListener('click', async () => {
-  if (!incomingDirectCallData) return;
-  const docPath = `calls1to1/${currentUser.uid}/${incomingDirectCallData.sessionId}`;
-  try { await update(ref(db, docPath), { status: 'rejected', endedAt: Date.now() }); } catch(e) {}
-  hideIncomingCallUI();
-});
-
-document.getElementById('icAcceptBtn').addEventListener('click', async () => {
-  if (!incomingDirectCallData) return;
-  const inc = incomingDirectCallData;
-  hideIncomingCallUI();
-  if (callState.active || groupCallState.active) return;
-
-  const docPath = `calls1to1/${currentUser.uid}/${inc.sessionId}`;
-  const callDocRef = ref(db, docPath);
+  const fromProfile = getProfileForUid(fromUid);
+  const callDocPath = `calls1to1/${currentUser.uid}/${sessionId}`;
+  const callDocRef = ref(db, callDocPath);
 
   callState = {
-    active: true, mode: 'direct', role: 'callee', chatId: inc.chatId, peerUid: inc.fromUid, sessionId: inc.sessionId,
+    active: true, mode: 'direct', role: 'callee', chatId, peerUid: fromUid, sessionId,
     pc: null, localStream: null, remoteStream: null,
-    micEnabled: true, camEnabled: false, remoteCamEnabled: !!inc.callerCam, facingMode: 'user',
-    pendingCandidates: [], callDocRef, callDocPath: docPath,
+    micEnabled: true, camEnabled: false, remoteCamEnabled: !!callData.callerCam, facingMode: 'user',
+    pendingCandidates: [], callDocRef, callDocPath,
     unsub: null, isMinimized: false, connected: false,
     negotiating: false, queuedNegotiate: false,
     appliedOfferId: null, appliedAnswerId: null, appliedCandIds: new Set()
   };
-
-  showCallPanel('1対1通話', inc.fromName || '相手', inc.fromAvatar, '接続中...');
-  refreshVideoContainerVisibility();
+  showCallPanel('通話', fromProfile.nickname, fromProfile.avatar, '接続中...', false);
 
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
     callState.localStream = stream;
     const pc = new RTCPeerConnection(ICE_SERVERS);
     callState.pc = pc;
-    stream.getTracks().forEach(t => pc.addTrack(t, stream));
+    stream.getAudioTracks().forEach(t => pc.addTrack(t, stream));
     ensureTransceiversForCall(pc);
-    attachDirectPcHandlers(pc, docPath, false);
+    attachDirectPcHandlers(pc, callDocPath, false);
 
-    if (inc.offer) {
-      await handleIncomingDirectOffer(pc, docPath, inc.offer);
+    if (callData.offer) {
+      await handleIncomingDirectOffer(pc, callDocPath, callData.offer);
     }
-    await update(callDocRef, { status: 'active', answeredAt: Date.now() });
+    await update(callDocRef, { status: 'connected', calleeCam: false });
 
     callState.unsub = onValue(callDocRef, async (snap) => {
-      if (!snap.exists()) { if (callState.active) endDirectCall(); return; }
+      if (!snap.exists()) { if (callState.active) endDirectCall(true); return; }
       const d = snap.val();
-      if (d.status === 'ended' || d.status === 'rejected') {
-        showBanner('通話が終了しました');
-        endDirectCall(false);
-        return;
-      }
-
+      if (d.status === 'ended') { showBanner('通話が終了しました', false); endDirectCall(true); return; }
       if (typeof d.callerCam === 'boolean') {
         callState.remoteCamEnabled = d.callerCam;
         refreshVideoContainerVisibility();
       }
-
       if (d.offer && d.offer.fromUid !== currentUser.uid) {
-        await handleIncomingDirectOffer(pc, docPath, d.offer);
+        await handleIncomingDirectOffer(pc, callDocPath, d.offer);
       }
       if (d.answer && d.answer.fromUid !== currentUser.uid) {
         await handleIncomingDirectAnswer(pc, d.answer);
       }
-
       if (d.callerCandidates) {
-        for (const [cid, c] of Object.entries(d.callerCandidates)) {
-          if (callState.appliedCandIds.has(cid)) continue;
-          callState.appliedCandIds.add(cid);
-          if (pc.remoteDescription) {
-            try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch(e) {}
-          } else {
-            callState.pendingCandidates.push(c);
-          }
+        for (const [k, c] of Object.entries(d.callerCandidates)) {
+          if (callState.appliedCandIds.has(k)) continue;
+          callState.appliedCandIds.add(k);
+          if (pc.remoteDescription) { try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch(e) {} }
+          else callState.pendingCandidates.push(c);
         }
       }
-    }, () => {});
-  } catch (e) {
-    showBanner('マイクへのアクセスが許可されていません');
-    endDirectCall(true);
-  }
-});
-
-async function endDirectCall(sendEndSignal = true) {
-  const wasActive = callState.active;
-  const docRef = callState.callDocRef;
-  if (callState.unsub) { try { callState.unsub(); } catch(e) {} }
-  if (callState.pc) { try { callState.pc.close(); } catch(e) {} }
-  if (callState.localStream) { callState.localStream.getTracks().forEach(t => { try { t.stop(); } catch(e) {} }); }
-  const audioEl = document.getElementById('callRemoteAudio');
-  if (audioEl) audioEl.remove();
-  if (wasActive && sendEndSignal && docRef) {
-    try { await update(docRef, { status: 'ended', endedAt: Date.now() }); } catch(e) {}
-  }
-  callState = {
-    active: false, mode: 'direct', role: null, chatId: null, peerUid: null, sessionId: null,
-    pc: null, localStream: null, remoteStream: null,
-    micEnabled: true, camEnabled: false, remoteCamEnabled: false, facingMode: 'user',
-    pendingCandidates: [], callDocRef: null, callDocPath: '',
-    unsub: null, isMinimized: false, connected: false,
-    negotiating: false, queuedNegotiate: false,
-    appliedOfferId: null, appliedAnswerId: null, appliedCandIds: new Set()
-  };
-  hideCallPanel();
+    });
+  } catch (e) { showBanner('通話の応答に失敗しました: ' + e.message); endDirectCall(); }
 }
 
+async function endDirectCall(remoteEnded = false) {
+  const refToEnd = callState.callDocRef;
+  const chatId = callState.chatId;
+  const sessionId = callState.sessionId;
+  const unsub = callState.unsub;
+  const pc = callState.pc;
+  const stream = callState.localStream;
+
+  callState.active = false; callState.unsub = null; callState.pc = null; callState.localStream = null; callState.callDocRef = null; callState.callDocPath = '';
+  callState.camEnabled = false; callState.remoteCamEnabled = false; callState.appliedCandIds.clear();
+  if (unsub) { try { unsub(); } catch(e) {} }
+  if (pc) { try { pc.close(); } catch(e) {} }
+  if (stream) { try { stream.getTracks().forEach(t => t.stop()); } catch(e) {} }
+  const audioEl = document.getElementById('callRemoteAudio'); if (audioEl) { audioEl.srcObject = null; }
+  hideCallPanel();
+  if (!remoteEnded && refToEnd) {
+    try { await update(refToEnd, { status: 'ended' }); } catch(e) {}
+    if (chatId) await sendCallSystemMessage(chatId, '📞 通話が終了しました', sessionId);
+  }
+}
+
+let incomingCallUnsub = null;
+let currentIncomingData = null;
+function listenIncomingDirectCalls() {
+  if (!currentUser) return;
+  if (incomingCallUnsub) { try { incomingCallUnsub(); } catch(e) {} }
+  incomingCallUnsub = onValue(ref(db, `calls1to1/${currentUser.uid}`), (snap) => {
+    if (!snap.exists()) { document.getElementById('incomingCallOverlay').classList.remove('show'); currentIncomingData = null; return; }
+    let ringing = null;
+    snap.forEach(child => {
+      const d = child.val();
+      if (d && d.status === 'ringing' && !callState.active && !groupCallState.active && (Date.now() - (d.createdAt || 0) < 60000)) {
+        ringing = { sessionId: child.key, ...d };
+      }
+    });
+    if (ringing) {
+      currentIncomingData = ringing;
+      document.getElementById('icAvatar').src = ringing.fromAvatar || DEFAULT_AVATAR;
+      document.getElementById('icName').textContent = ringing.fromName || '通話';
+      document.getElementById('icStatus').textContent = '着信中...';
+      document.getElementById('incomingCallOverlay').classList.add('show');
+      notificationAudioCtx.play();
+    } else if (!callState.active) {
+      document.getElementById('incomingCallOverlay').classList.remove('show');
+      currentIncomingData = null;
+    }
+  });
+}
+document.getElementById('icAcceptBtn').addEventListener('click', () => {
+  if (!currentIncomingData) return;
+  const d = currentIncomingData; currentIncomingData = null;
+  acceptDirectCall(d.sessionId, d.fromUid, d.chatId, d);
+});
+document.getElementById('icRejectBtn').addEventListener('click', async () => {
+  document.getElementById('incomingCallOverlay').classList.remove('show');
+  if (!currentIncomingData) return;
+  const d = currentIncomingData; currentIncomingData = null;
+  try { await update(ref(db, `calls1to1/${currentUser.uid}/${d.sessionId}`), { status: 'rejected' }); } catch(e) {}
+});
+
 /* グループ通話エンジン */
-function renderGroupCallParticipants() {
+function renderGroupCallParticipantsUI() {
   const wrap = document.getElementById('cpGroupMembers');
   if (!wrap) return;
   wrap.innerHTML = '';
-  const parts = groupCallState.participants || {};
-  Object.entries(parts).forEach(([uid, p]) => {
-    if (!p) return;
+  const entries = Object.entries(groupCallState.participants || {});
+  entries.forEach(([uid, p]) => {
+    const prof = getProfileForUid(uid);
     const chip = document.createElement('div');
     chip.className = 'cp-member-chip';
-    chip.innerHTML = `<img src="${escapeHtml(p.avatar || DEFAULT_AVATAR)}" alt=""><span>${escapeHtml(p.nickname || 'メンバー')}</span>`;
+    chip.innerHTML = `<img src="${escapeHtml(p.avatar || prof.avatar || DEFAULT_AVATAR)}" alt=""><span>${escapeHtml(p.nickname || prof.nickname || '名無し')}</span>`;
     wrap.appendChild(chip);
   });
+  document.getElementById('cpStatus').textContent = `${entries.length}人が通話に参加中`;
 }
 
-async function createOrJoinGroupCall(chatId, existingSessionId = null) {
-  if (callState.active || groupCallState.active) { showBanner('すでに通話中です'); return; }
-  const chat = chatsCache[chatId];
-  if (!chat) return;
-  const sessionId = existingSessionId || ('gc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));
-  const sessionPath = `groupCalls/${chatId}/${sessionId}`;
-
-  groupCallState = {
-    active: true, chatId, sessionId, localStream: null,
-    peers: {}, participants: {}, micEnabled: true, camEnabled: false, facingMode: 'user',
-    isMinimized: false, processedSignalIds: new Set()
-  };
-
-  showCallPanel('グループ通話', chat.name || 'グループ', DEFAULT_AVATAR, '接続中...', true);
-  if (!existingSessionId) {
-    await sendCallSystemMessage(chatId, `📞 ${myProfile.nickname} がグループ通話を開始しました`, sessionId);
-  }
-
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-    groupCallState.localStream = stream;
-
-    await set(ref(db, `${sessionPath}/createdAt`), Date.now());
-    await set(ref(db, `${sessionPath}/ended`), false);
-    const myPartRef = ref(db, `${sessionPath}/participants/${currentUser.uid}`);
-    await set(myPartRef, {
-      nickname: myProfile.nickname || '名無しさん',
-      avatar: myProfile.avatar || DEFAULT_AVATAR,
-      joinedAt: Date.now()
-    });
-    onDisconnect(myPartRef).remove().catch(()=>{});
-
-    unsubs.groupCallSession = onValue(ref(db, `${sessionPath}/participants`), async (snap) => {
-      if (!groupCallState.active) return;
-      const parts = snap.exists() ? snap.val() : {};
-      groupCallState.participants = parts;
-      renderGroupCallParticipants();
-      const count = Object.keys(parts).length;
-      document.getElementById('cpStatus').textContent = `通話中（${count}人参加）`;
-      document.getElementById('cpStatusBar').textContent = `${count}人が参加しています`;
-
-      for (const peerUid of Object.keys(parts)) {
-        if (peerUid === currentUser.uid) continue;
-        if (!groupCallState.peers[peerUid] && currentUser.uid < peerUid) {
-          await initiateGroupPeerConnection(chatId, sessionId, peerUid);
-        }
-      }
-      Object.keys(groupCallState.peers).forEach(peerUid => {
-        if (!parts[peerUid]) {
-          closeGroupPeer(peerUid);
-        }
-      });
-    }, () => {});
-
-    unsubs.groupCallSignals = onValue(ref(db, `${sessionPath}/signals/${currentUser.uid}`), async (snap) => {
-      if (!groupCallState.active || !snap.exists()) return;
-      for (const [sigId, sig] of Object.entries(snap.val())) {
-        if (groupCallState.processedSignalIds.has(sigId)) continue;
-        groupCallState.processedSignalIds.add(sigId);
-        await handleGroupSignal(chatId, sessionId, sig);
-        remove(ref(db, `${sessionPath}/signals/${currentUser.uid}/${sigId}`)).catch(()=>{});
-      }
-    }, () => {});
-  } catch (e) {
-    showBanner('マイクへのアクセスが許可されていません');
-    leaveGroupCall();
-  }
-}
-
-async function getOrCreateGroupPc(chatId, sessionId, peerUid) {
-  if (groupCallState.peers[peerUid]) return groupCallState.peers[peerUid].pc;
+async function createGroupPeerConnection(remoteUid) {
+  if (groupCallState.peers[remoteUid]) return groupCallState.peers[remoteUid];
   const pc = new RTCPeerConnection(ICE_SERVERS);
+  groupCallState.peers[remoteUid] = pc;
   if (groupCallState.localStream) {
     groupCallState.localStream.getTracks().forEach(t => pc.addTrack(t, groupCallState.localStream));
   }
   ensureTransceiversForCall(pc);
-  groupCallState.peers[peerUid] = { pc, pendingCandidates: [] };
-
   pc.onicecandidate = (e) => {
-    if (e.candidate) {
-      push(ref(db, `groupCalls/${chatId}/${sessionId}/signals/${peerUid}`), {
-        fromUid: currentUser.uid,
-        type: 'candidate',
-        candidate: { candidate: e.candidate.candidate, sdpMid: e.candidate.sdpMid, sdpMLineIndex: e.candidate.sdpMLineIndex }
+    if (e.candidate && groupCallState.active) {
+      push(ref(db, `groupCalls/${groupCallState.chatId}/${groupCallState.sessionId}/signals/${remoteUid}`), {
+        fromUid: currentUser.uid, type: 'candidate',
+        candidate: { candidate: e.candidate.candidate, sdpMid: e.candidate.sdpMid, sdpMLineIndex: e.candidate.sdpMLineIndex },
+        at: Date.now()
       }).catch(()=>{});
     }
   };
   pc.ontrack = (e) => {
-    if (e.track.kind === 'audio') {
-      const aid = 'gcAudio_' + peerUid;
-      let audioEl = document.getElementById(aid);
-      if (!audioEl) {
-        audioEl = document.createElement('audio');
-        audioEl.id = aid;
-        audioEl.autoplay = true;
-        audioEl.playsInline = true;
-        document.body.appendChild(audioEl);
-      }
-      audioEl.srcObject = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
-      audioEl.play().catch(() => {});
+    const track = e.track;
+    if (track.kind === 'audio') {
+      const id = `gcAudio_${remoteUid}`;
+      let a = document.getElementById(id);
+      if (!a) { a = document.createElement('audio'); a.id = id; a.autoplay = true; a.playsInline = true; document.body.appendChild(a); }
+      a.srcObject = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([track]);
+      a.play().catch(() => {});
+    } else if (track.kind === 'video') {
+      const vStream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([track]);
+      syncRemoteVideoDisplay(vStream);
+      track.onunmute = () => syncRemoteVideoDisplay(vStream);
+    }
+  };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+      const a = document.getElementById(`gcAudio_${remoteUid}`); if (a) a.remove();
+      delete groupCallState.peers[remoteUid];
     }
   };
   return pc;
 }
 
-async function initiateGroupPeerConnection(chatId, sessionId, peerUid) {
-  const pc = await getOrCreateGroupPc(chatId, sessionId, peerUid);
-  const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
-  await push(ref(db, `groupCalls/${chatId}/${sessionId}/signals/${peerUid}`), {
-    fromUid: currentUser.uid,
-    type: 'offer',
-    sdp: offer.sdp
+async function joinOrStartGroupCall(chatId, existingSessionId = null) {
+  if (callState.active || groupCallState.active) { showBanner('すでに通話中です'); return; }
+  const chat = chatsCache[chatId];
+  if (!chat || chat.type !== 'group') return;
+
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); }
+  catch (e) { showBanner('マイクにアクセスできません: ' + e.message); return; }
+
+  const isNew = !existingSessionId;
+  const sessionId = existingSessionId || ('gc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));
+
+  groupCallState = {
+    active: true, chatId, sessionId, localStream: stream,
+    peers: {}, participants: {}, micEnabled: true, camEnabled: false, facingMode: 'user',
+    isMinimized: false, processedSignalIds: new Set()
+  };
+
+  showCallPanel('グループ通話', chat.name || 'グループ', DEFAULT_AVATAR, '接続中...', true);
+  updateGroupCallBanner();
+
+  const sessionRef = ref(db, `groupCalls/${chatId}/${sessionId}`);
+  const myPartRef = ref(db, `groupCalls/${chatId}/${sessionId}/participants/${currentUser.uid}`);
+
+  if (isNew) {
+    await set(sessionRef, { createdAt: Date.now(), createdBy: currentUser.uid, ended: false });
+    await sendCallSystemMessage(chatId, `📞 ${myProfile.nickname || '名無しさん'}がグループ通話を開始しました`, sessionId);
+  } else {
+    await sendCallSystemMessage(chatId, `📞 ${myProfile.nickname || '名無しさん'}がグループ通話に参加しました`, sessionId);
+  }
+  await set(myPartRef, { uid: currentUser.uid, nickname: myProfile.nickname || '名無しさん', avatar: myProfile.avatar || DEFAULT_AVATAR, joinedAt: Date.now() });
+  try { onDisconnect(myPartRef).remove(); } catch(e) {}
+
+  unsubs.groupCallSession = onValue(ref(db, `groupCalls/${chatId}/${sessionId}/participants`), async (snap) => {
+    if (!groupCallState.active) return;
+    const parts = snap.val() || {};
+    groupCallState.participants = parts;
+    renderGroupCallParticipantsUI();
+
+    for (const remoteUid of Object.keys(parts)) {
+      if (remoteUid === currentUser.uid) continue;
+      if (!groupCallState.peers[remoteUid]) {
+        const pc = await createGroupPeerConnection(remoteUid);
+        if (currentUser.uid < remoteUid) {
+          try {
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            await push(ref(db, `groupCalls/${chatId}/${sessionId}/signals/${remoteUid}`), {
+              fromUid: currentUser.uid, type: 'offer', sdp: offer.sdp, at: Date.now()
+            });
+          } catch (e) {}
+        }
+      }
+    }
+    for (const peerUid of Object.keys(groupCallState.peers)) {
+      if (!parts[peerUid]) {
+        try { groupCallState.peers[peerUid].close(); } catch(e) {}
+        delete groupCallState.peers[peerUid];
+        const a = document.getElementById(`gcAudio_${peerUid}`); if (a) a.remove();
+      }
+    }
+  });
+
+  unsubs.groupCallSignals = onValue(ref(db, `groupCalls/${chatId}/${sessionId}/signals/${currentUser.uid}`), async (snap) => {
+    if (!groupCallState.active || !snap.exists()) return;
+    const sigs = snap.val();
+    for (const [sigId, sig] of Object.entries(sigs)) {
+      if (groupCallState.processedSignalIds.has(sigId)) continue;
+      groupCallState.processedSignalIds.add(sigId);
+      if (!sig || !sig.fromUid || sig.fromUid === currentUser.uid) continue;
+      const pc = await createGroupPeerConnection(sig.fromUid);
+      try {
+        if (sig.type === 'offer') {
+          await pc.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: sig.sdp }));
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          await push(ref(db, `groupCalls/${chatId}/${sessionId}/signals/${sig.fromUid}`), {
+            fromUid: currentUser.uid, type: 'answer', sdp: answer.sdp, at: Date.now()
+          });
+        } else if (sig.type === 'answer') {
+          await pc.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp: sig.sdp }));
+        } else if (sig.type === 'candidate' && sig.candidate) {
+          await pc.addIceCandidate(new RTCIceCandidate(sig.candidate));
+        }
+      } catch (e) {}
+    }
   });
 }
 
-async function handleGroupSignal(chatId, sessionId, sig) {
-  if (!sig || !sig.fromUid) return;
-  const peerUid = sig.fromUid;
-  const pc = await getOrCreateGroupPc(chatId, sessionId, peerUid);
-  const entry = groupCallState.peers[peerUid];
-
-  if (sig.type === 'offer') {
-    await pc.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: sig.sdp }));
-    await flushPendingCandidates(pc, entry.pendingCandidates);
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    await push(ref(db, `groupCalls/${chatId}/${sessionId}/signals/${peerUid}`), {
-      fromUid: currentUser.uid,
-      type: 'answer',
-      sdp: answer.sdp
-    });
-  } else if (sig.type === 'answer') {
-    if (pc.signalingState === 'have-local-offer') {
-      await pc.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp: sig.sdp }));
-      await flushPendingCandidates(pc, entry.pendingCandidates);
-    }
-  } else if (sig.type === 'candidate' && sig.candidate) {
-    if (pc.remoteDescription) {
-      try { await pc.addIceCandidate(new RTCIceCandidate(sig.candidate)); } catch(e) {}
-    } else {
-      entry.pendingCandidates.push(sig.candidate);
-    }
-  }
-}
-
-function closeGroupPeer(peerUid) {
-  const entry = groupCallState.peers[peerUid];
-  if (entry && entry.pc) { try { entry.pc.close(); } catch(e) {} }
-  delete groupCallState.peers[peerUid];
-  const audioEl = document.getElementById('gcAudio_' + peerUid);
-  if (audioEl) audioEl.remove();
-}
-
 async function leaveGroupCall() {
-  const wasActive = groupCallState.active;
+  if (!groupCallState.active) return;
   const chatId = groupCallState.chatId;
   const sessionId = groupCallState.sessionId;
   if (unsubs.groupCallSession) { try { unsubs.groupCallSession(); } catch(e) {} unsubs.groupCallSession = null; }
   if (unsubs.groupCallSignals) { try { unsubs.groupCallSignals(); } catch(e) {} unsubs.groupCallSignals = null; }
-  Object.keys(groupCallState.peers).forEach(u => closeGroupPeer(u));
-  if (groupCallState.localStream) { groupCallState.localStream.getTracks().forEach(t => { try { t.stop(); } catch(e) {} }); }
-  if (wasActive && chatId && sessionId && currentUser) {
-    try {
-      await remove(ref(db, `groupCalls/${chatId}/${sessionId}/participants/${currentUser.uid}`));
-      const snap = await get(ref(db, `groupCalls/${chatId}/${sessionId}/participants`));
-      if (!snap.exists() || Object.keys(snap.val()).length === 0) {
-        await update(ref(db, `groupCalls/${chatId}/${sessionId}`), { ended: true, endedAt: Date.now() });
-        await sendCallSystemMessage(chatId, `📞 グループ通話が終了しました`, sessionId);
-      }
-    } catch(e) {}
-  }
-  groupCallState = {
-    active: false, chatId: null, sessionId: null, localStream: null,
-    peers: {}, participants: {}, micEnabled: true, camEnabled: false, facingMode: 'user',
-    isMinimized: false, processedSignalIds: new Set()
-  };
+  Object.values(groupCallState.peers).forEach(pc => { try { pc.close(); } catch(e) {} });
+  groupCallState.peers = {};
+  document.querySelectorAll('audio[id^="gcAudio_"]').forEach(a => a.remove());
+  if (groupCallState.localStream) { try { groupCallState.localStream.getTracks().forEach(t => t.stop()); } catch(e) {} }
+  groupCallState.active = false;
+  groupCallState.camEnabled = false;
   hideCallPanel();
   updateGroupCallBanner();
+
+  try {
+    await remove(ref(db, `groupCalls/${chatId}/${sessionId}/participants/${currentUser.uid}`));
+    const remSnap = await get(ref(db, `groupCalls/${chatId}/${sessionId}/participants`));
+    if (!remSnap.exists() || Object.keys(remSnap.val() || {}).length === 0) {
+      await update(ref(db, `groupCalls/${chatId}/${sessionId}`), { ended: true });
+    }
+  } catch (e) {}
 }
 
 document.getElementById('chatCallBtn').addEventListener('click', () => {
   if (!currentChatId) return;
-  if (callState.active) { endDirectCall(true); return; }
-  if (groupCallState.active) { leaveGroupCall(); return; }
+  if (callState.active && callState.chatId === currentChatId) { endDirectCall(); return; }
+  if (groupCallState.active && groupCallState.chatId === currentChatId) { leaveGroupCall(); return; }
   const chat = chatsCache[currentChatId];
   if (!chat) return;
   if (chat.type === 'group') {
-    const existingId = (activeGroupCallInfo && activeGroupCallInfo.sessionId) ? activeGroupCallInfo.sessionId : null;
-    createOrJoinGroupCall(currentChatId, existingId);
+    if (activeGroupCallInfo && activeGroupCallInfo.sessionId) joinOrStartGroupCall(currentChatId, activeGroupCallInfo.sessionId);
+    else joinOrStartGroupCall(currentChatId, null);
   } else {
     const peerUid = getOtherDirectUid(chat);
-    if (!peerUid) { showBanner('通話相手が見つかりません'); return; }
-    startDirectCall(currentChatId, peerUid);
+    if (peerUid) startDirectCall(currentChatId, peerUid);
   }
 });
 
 document.getElementById('groupCallBannerJoinBtn').addEventListener('click', () => {
-  if (!currentChatId || !activeGroupCallInfo) return;
-  createOrJoinGroupCall(currentChatId, activeGroupCallInfo.sessionId);
-});
-
-document.getElementById('cpMinimizeBtn').addEventListener('click', () => {
-  const panel = document.getElementById('callPanel');
-  panel.classList.toggle('minimized');
-});
-
-document.getElementById('cpMicBtn').addEventListener('click', () => {
-  const btn = document.getElementById('cpMicBtn');
-  if (callState.active) {
-    callState.micEnabled = !callState.micEnabled;
-    if (callState.localStream) callState.localStream.getAudioTracks().forEach(t => { t.enabled = callState.micEnabled; });
-    btn.classList.toggle('off', !callState.micEnabled);
-    btn.innerHTML = callState.micEnabled ? iconMic(22, '#fff') : iconMicOff(22, '#fff');
-  } else if (groupCallState.active) {
-    groupCallState.micEnabled = !groupCallState.micEnabled;
-    if (groupCallState.localStream) groupCallState.localStream.getAudioTracks().forEach(t => { t.enabled = groupCallState.micEnabled; });
-    btn.classList.toggle('off', !groupCallState.micEnabled);
-    btn.innerHTML = groupCallState.micEnabled ? iconMic(22, '#fff') : iconMicOff(22, '#fff');
+  if (currentChatId && activeGroupCallInfo && activeGroupCallInfo.sessionId) {
+    joinOrStartGroupCall(currentChatId, activeGroupCallInfo.sessionId);
   }
 });
 
-/* カメラオン/オフ切り替え（双方向映像送受信） */
+document.getElementById('cpMicBtn').addEventListener('click', () => {
+  const activeStream = callState.active ? callState.localStream : (groupCallState.active ? groupCallState.localStream : null);
+  if (!activeStream) return;
+  const track = activeStream.getAudioTracks()[0]; if (!track) return;
+  if (callState.active) { callState.micEnabled = !callState.micEnabled; track.enabled = callState.micEnabled; }
+  else { groupCallState.micEnabled = !groupCallState.micEnabled; track.enabled = groupCallState.micEnabled; }
+  const enabled = callState.active ? callState.micEnabled : groupCallState.micEnabled;
+  const btn = document.getElementById('cpMicBtn');
+  btn.classList.toggle('off', !enabled);
+  btn.innerHTML = enabled ? iconMic(22, '#fff') : iconMicOff(22, '#fff');
+});
+
 document.getElementById('cpCamBtn').addEventListener('click', async () => {
-  const st = callState.active ? callState : (groupCallState.active ? groupCallState : null);
-  if (!st) return;
+  if (!callState.active && !groupCallState.active) return;
 
-  if (!st.camEnabled) {
-    try {
-      const camStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: st.facingMode || 'user', width: { ideal: 640 }, height: { ideal: 480 } }
-      });
-      const newVideoTrack = camStream.getVideoTracks()[0];
-      if (!newVideoTrack) throw new Error('No video track');
-      newVideoTrack.enabled = true;
-
-      if (!st.localStream) {
-        st.localStream = new MediaStream([newVideoTrack]);
-      } else {
-        st.localStream.getVideoTracks().forEach(oldT => {
-          oldT.stop();
-          st.localStream.removeTrack(oldT);
-        });
-        st.localStream.addTrack(newVideoTrack);
-      }
-
-      st.camEnabled = true;
-      syncCamButtonUI(true);
-      syncLocalVideoPreview(st.localStream, true, st.facingMode || 'user');
-
-      if (callState.active && callState.pc) {
-        await attachOrReplaceVideoTrackInPc(callState.pc, newVideoTrack);
+  if (callState.active) {
+    const stream = callState.localStream;
+    const pc = callState.pc;
+    if (!stream || !pc) return;
+    if (!callState.camEnabled) {
+      try {
+        const vStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+        const vTrack = vStream.getVideoTracks()[0];
+        if (!vTrack) { showBanner('カメラ映像を取得できませんでした'); return; }
+        stream.getVideoTracks().forEach(oldT => { try { oldT.stop(); } catch(e) {} stream.removeTrack(oldT); });
+        stream.addTrack(vTrack);
+        await attachOrReplaceVideoTrackInPc(pc, vTrack);
+        callState.camEnabled = true;
+        callState.facingMode = 'user';
+        syncCamButtonUI(true);
+        syncLocalVideoPreview(stream, true, 'user');
         if (callState.callDocPath) {
           const camField = callState.role === 'caller' ? 'callerCam' : 'calleeCam';
-          await update(ref(db, callState.callDocPath), { [camField]: true });
+          update(ref(db, callState.callDocPath), { [camField]: true }).catch(() => {});
+          await sendDirectOffer(pc, callState.callDocPath);
         }
-        await sendDirectOffer(callState.pc, callState.callDocPath);
-      } else if (groupCallState.active) {
-        for (const [peerUid, pEntry] of Object.entries(groupCallState.peers)) {
-          if (pEntry && pEntry.pc) {
-            await attachOrReplaceVideoTrackInPc(pEntry.pc, newVideoTrack);
-            const offer = await pEntry.pc.createOffer();
-            await pEntry.pc.setLocalDescription(offer);
-            await push(ref(db, `groupCalls/${groupCallState.chatId}/${groupCallState.sessionId}/signals/${peerUid}`), {
-              fromUid: currentUser.uid,
-              type: 'offer',
-              sdp: offer.sdp
-            });
-          }
-        }
+        showBanner('カメラをオンにしました', false);
+      } catch (err) {
+        showBanner('カメラにアクセスできません: ' + err.message);
       }
-    } catch (err) {
-      showBanner('カメラへのアクセスが許可されていません');
-    }
-  } else {
-    st.camEnabled = false;
-    syncCamButtonUI(false);
-    if (st.localStream) {
-      st.localStream.getVideoTracks().forEach(t => {
-        t.enabled = false;
-        t.stop();
-        st.localStream.removeTrack(t);
-      });
-    }
-    syncLocalVideoPreview(null, false);
-
-    if (callState.active && callState.pc) {
-      await attachOrReplaceVideoTrackInPc(callState.pc, null);
+    } else {
+      stream.getVideoTracks().forEach(t => { try { t.stop(); } catch(e) {} stream.removeTrack(t); });
+      await attachOrReplaceVideoTrackInPc(pc, null);
+      callState.camEnabled = false;
+      syncCamButtonUI(false);
+      syncLocalVideoPreview(stream, false);
       if (callState.callDocPath) {
         const camField = callState.role === 'caller' ? 'callerCam' : 'calleeCam';
-        await update(ref(db, callState.callDocPath), { [camField]: false });
+        update(ref(db, callState.callDocPath), { [camField]: false }).catch(() => {});
       }
-      await sendDirectOffer(callState.pc, callState.callDocPath);
-    } else if (groupCallState.active) {
-      for (const [peerUid, pEntry] of Object.entries(groupCallState.peers)) {
-        if (pEntry && pEntry.pc) {
-          await attachOrReplaceVideoTrackInPc(pEntry.pc, null);
+      showBanner('カメラをオフにしました', false);
+    }
+    return;
+  }
+
+  if (groupCallState.active) {
+    const stream = groupCallState.localStream;
+    if (!stream) return;
+    if (!groupCallState.camEnabled) {
+      try {
+        const vStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+        const vTrack = vStream.getVideoTracks()[0];
+        if (!vTrack) return;
+        stream.getVideoTracks().forEach(oldT => { try { oldT.stop(); } catch(e) {} stream.removeTrack(oldT); });
+        stream.addTrack(vTrack);
+        for (const [remoteUid, pc] of Object.entries(groupCallState.peers)) {
+          await attachOrReplaceVideoTrackInPc(pc, vTrack);
+          try {
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            await push(ref(db, `groupCalls/${groupCallState.chatId}/${groupCallState.sessionId}/signals/${remoteUid}`), {
+              fromUid: currentUser.uid, type: 'offer', sdp: offer.sdp, at: Date.now()
+            });
+          } catch (e) {}
         }
+        groupCallState.camEnabled = true;
+        groupCallState.facingMode = 'user';
+        syncCamButtonUI(true);
+        syncLocalVideoPreview(stream, true, 'user');
+        showBanner('カメラをオンにしました', false);
+      } catch (err) {
+        showBanner('カメラにアクセスできません: ' + err.message);
       }
+    } else {
+      stream.getVideoTracks().forEach(t => { try { t.stop(); } catch(e) {} stream.removeTrack(t); });
+      for (const pc of Object.values(groupCallState.peers)) {
+        await attachOrReplaceVideoTrackInPc(pc, null);
+      }
+      groupCallState.camEnabled = false;
+      syncCamButtonUI(false);
+      syncLocalVideoPreview(stream, false);
+      showBanner('カメラをオフにしました', false);
     }
   }
 });
 
 document.getElementById('cpEndBtn').addEventListener('click', () => {
-  if (callState.active) endDirectCall(true);
+  if (callState.active) endDirectCall();
   else if (groupCallState.active) leaveGroupCall();
 });
+document.getElementById('cpMinimizeBtn').addEventListener('click', () => {
+  document.getElementById('callPanel').classList.toggle('minimized');
+});
 
-/* チャット一覧・画面 */
-function getChatDisplayInfo(chat) {
-  if (!chat) return { name:'チャット', avatars:[DEFAULT_AVATAR], isGroup:false };
-  if (chat.type === 'group') {
-    const mUids = Object.keys(chat.members||{});
-    const avatars = mUids.slice(0,3).map(u => getProfileForUid(u).avatar);
-    if (!avatars.length) avatars.push(DEFAULT_AVATAR);
-    return { name: chat.name || `グループ（${mUids.length}人）`, avatars, isGroup:true, memberCount:mUids.length };
-  }
-  const otherUid = Object.keys(chat.members||{}).find(u => u !== currentUser?.uid);
-  const p = getProfileForUid(otherUid);
-  return { name: p.nickname, avatars:[p.avatar], isGroup:false, otherUid, otherOnline: isUserOnline(otherUid) };
-}
-
-function renderChatList() {
-  const list = Object.values(chatsCache).sort((a,b)=>(b.lastMessageAt||0)-(a.lastMessageAt||0));
-  if (!list.length) {
-    chatListContainer.innerHTML = `<div style="text-align:center;padding:48px 20px;color:#64748b;"><div style="margin-bottom:12px;display:flex;justify-content:center;">${iconChat(64, '#0284c7')}</div><p style="font-size:14px;font-weight:600;color:#0369a1;margin:0 0 6px;">まだチャットがありません</p><p style="font-size:12px;margin:0;">右上の「＋ チャット」ボタンから新しいチャットを始めましょう</p></div>`;
-    return;
-  }
-  chatListContainer.innerHTML = '';
-  list.forEach(chat => {
-    const info = getChatDisplayInfo(chat);
-    const unread = unreadCounts[chat.id] || 0;
-    const item = document.createElement('div');
-    item.className = 'chat-item' + (unread>0?' unread':'');
-    let avHtml = '';
-    if (info.isGroup) {
-      avHtml = `<div class="chat-item-avatar-wrap"><div class="group-avatars">${info.avatars.map(a=>`<img class="avatar-sm" src="${escapeHtml(a)}" alt="">`).join('')}</div>${unread>0?'<span class="unread-dot"></span>':''}</div>`;
-    } else {
-      const onlineClass = isUserOnline(info.otherUid) ? 'online' : '';
-      avHtml = `<div class="chat-item-avatar-wrap"><span class="avatar-online-wrap"><img class="avatar" src="${escapeHtml(info.avatars[0])}" alt=""><span class="online-dot ${onlineClass}" data-presence-uid="${escapeHtml(info.otherUid||'')}"></span></span>${unread>0?'<span class="unread-dot"></span>':''}</div>`;
-    }
-    const lastText = chat.lastMessage ? escapeHtml(chat.lastMessage) : 'メッセージはまだありません';
-    item.innerHTML = `${avHtml}<div class="chat-item-body"><div class="chat-item-name">${escapeHtml(info.name)}</div><div class="chat-item-last">${lastText}</div></div><div class="chat-item-side"><span class="chat-item-time">${formatChatListTime(chat.lastMessageAt)}</span>${unread>0?`<span class="chat-item-badge">${unread>99?'99+':unread}</span>`:''}</div>`;
-    item.addEventListener('click', () => openChat(chat.id));
-    chatListContainer.appendChild(item);
-  });
-}
-
-function updateChatHeaderPresence() {
-  const metaEl = document.getElementById('currentChatMeta'); if (!metaEl || !currentChatId) return;
-  const chat = chatsCache[currentChatId]; if (!chat) return;
-  if (chat.type === 'group') {
-    const count = Object.keys(chat.members || {}).length;
-    metaEl.innerHTML = `<button type="button" class="member-list-trigger" id="openGroupMembersBtn">${iconUsers(13, '#0369a1')} メンバー一覧（${count}人）</button>`;
-    const btn = document.getElementById('openGroupMembersBtn');
-    if (btn) btn.addEventListener('click', (e) => { e.stopPropagation(); openGroupMembersModal(currentChatId); });
-  } else {
-    const otherUid = Object.keys(chat.members || {}).find(u => u !== currentUser?.uid);
-    const online = isUserOnline(otherUid);
-    metaEl.innerHTML = `<span class="online-label ${online ? '' : 'offline'}"><span class="online-dot ${online ? 'online' : ''}"></span>${online ? 'オンライン' : 'オフライン'}</span>`;
-  }
-}
-
+/* グループメンバー一覧表示 */
 function openGroupMembersModal(chatId) {
   const chat = chatsCache[chatId];
-  if (!chat) return;
-  const memberUids = Object.keys(chat.members || {});
-  const titleEl = document.getElementById('groupMembersModalTitle');
-  const countEl = document.getElementById('groupMembersModalCount');
-  const listEl = document.getElementById('groupMembersList');
-  const info = getChatDisplayInfo(chat);
-  titleEl.textContent = `👥 ${info.name} のメンバー`;
-  countEl.textContent = `${memberUids.length}人`;
-  listEl.innerHTML = '';
+  if (!chat || !chat.members) return;
+  const uids = Object.keys(chat.members).filter(uid => chat.members[uid]);
+  document.getElementById('groupMembersModalTitle').textContent = `👥 ${chat.name || 'グループ'} のメンバー`;
+  document.getElementById('groupMembersModalCount').textContent = `${uids.length}人`;
+  const list = document.getElementById('groupMembersList');
+  list.innerHTML = '';
 
-  memberUids.forEach(uid => {
+  uids.sort((a, b) => {
+    if (a === currentUser.uid) return -1;
+    if (b === currentUser.uid) return 1;
+    const ao = isUserOnline(a) ? 1 : 0;
+    const bo = isUserOnline(b) ? 1 : 0;
+    return bo - ao;
+  });
+
+  uids.forEach(uid => {
     const p = getProfileForUid(uid);
     const online = isUserOnline(uid);
-    const isMe = currentUser && uid === currentUser.uid;
+    const isMe = uid === currentUser.uid;
     const row = document.createElement('div');
-    row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px 12px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;';
+    row.style.cssText = 'display:flex;align-items:center;gap:12px;padding:10px 12px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:12px;';
     row.innerHTML = `
       <span class="avatar-online-wrap">
-        <img class="avatar-sm" style="width:36px;height:36px;" src="${escapeHtml(p.avatar)}" alt="">
-        <span class="online-dot small ${online ? 'online' : ''}"></span>
+        <img class="avatar" src="${escapeHtml(p.avatar)}" alt="" style="width:42px;height:42px;">
+        <span class="online-dot ${online ? 'online' : ''}" data-presence-uid="${escapeHtml(uid)}"></span>
       </span>
       <div style="flex:1;min-width:0;">
-        <div style="font-size:13px;font-weight:700;color:#0369a1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-          ${escapeHtml(p.nickname)} ${isMe ? '<span style="font-size:10px;background:#0284c7;color:#fff;padding:1px 6px;border-radius:9999px;margin-left:4px;">あなた</span>' : ''}
+        <div style="font-size:14px;font-weight:700;color:#0369a1;display:flex;align-items:center;gap:6px;">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.nickname)}</span>
+          ${isMe ? '<span style="font-size:10px;background:#16a34a;color:#fff;padding:1px 6px;border-radius:9999px;">あなた</span>' : ''}
         </div>
-        <div style="font-size:11px;color:${online ? '#16a34a' : '#94a3b8'};font-weight:600;">
+        <div style="font-size:11px;color:${online ? '#16a34a' : '#64748b'};margin-top:2px;font-weight:600;">
           ${online ? '● オンライン' : '○ オフライン'}
+          ${p.email ? `<span style="color:#94a3b8;font-weight:400;margin-left:6px;">${escapeHtml(p.email)}</span>` : ''}
         </div>
       </div>
     `;
-    listEl.appendChild(row);
+    list.appendChild(row);
   });
+
   document.getElementById('groupMembersModal').classList.remove('hidden');
 }
 document.getElementById('groupMembersCloseBtn').addEventListener('click', () => {
   document.getElementById('groupMembersModal').classList.add('hidden');
 });
 
-function updateChatHeader() {
-  if (!currentChatId) return; const chat = chatsCache[currentChatId]; if (!chat) return;
-  const info = getChatDisplayInfo(chat);
-  document.getElementById('currentChatName').textContent = info.name;
-  updateChatHeaderPresence();
-  const avBox = document.getElementById('chatHeaderAvatars');
-  if (info.isGroup) {
-    avBox.className = 'group-avatars'; avBox.style.cssText = 'display:flex;position:relative;width:40px;height:40px;flex-shrink:0;';
-    avBox.innerHTML = info.avatars.map(a=>`<img class="avatar-sm" src="${escapeHtml(a)}" alt="">`).join('');
-  } else {
-    avBox.className = ''; avBox.style.cssText = 'display:flex;position:relative;width:40px;height:40px;flex-shrink:0;';
-    const onlineClass = isUserOnline(info.otherUid) ? 'online' : '';
-    avBox.innerHTML = `<span class="avatar-online-wrap"><img class="avatar" src="${escapeHtml(info.avatars[0])}" alt=""><span class="online-dot ${onlineClass}" data-presence-uid="${escapeHtml(info.otherUid||'')}"></span></span>`;
+/* チャットリスト & ヘッダー */
+function renderChatList() {
+  const entries = Object.values(chatsCache || {}).filter(c => c && c.id).sort((a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0));
+  chatListContainer.innerHTML = '';
+  if (!entries.length) {
+    chatListContainer.innerHTML = `<div style="text-align:center;color:#64748b;padding:48px 16px;"><div style="margin-bottom:10px;">${iconChat(56, '#0284c7')}</div><div style="font-size:14px;font-weight:700;color:#0369a1;">まだチャットがありません</div><div style="font-size:12px;margin-top:4px;">右上の「+ チャット」から始めましょう！</div></div>`;
+    return;
   }
-  updateChatCallButton();
-  updateGroupCallBanner();
-}
-
-function setReplyTo(msg) {
-  replyingTo = msg;
-  const box = document.getElementById('replyPreviewBox');
-  document.getElementById('replyPreviewName').textContent = msg.authorName || getProfileForUid(msg.authorUid).nickname;
-  document.getElementById('replyPreviewText').textContent = msg.content || (msg.file ? '画像' : (msg.sticker ? 'スタンプ' : ''));
-  box.classList.add('show'); document.getElementById('messageInput').focus();
-}
-function clearReply() { replyingTo = null; document.getElementById('replyPreviewBox').classList.remove('show'); }
-document.getElementById('replyPreviewCloseBtn').addEventListener('click', clearReply);
-
-function getReactionSummary(msgKey) {
-  const rx = reactionsCache[msgKey]; if (!rx) return [];
-  const map = new Map();
-  Object.entries(rx).forEach(([uid, emoji]) => {
-    if (!emoji) return;
-    if (!map.has(emoji)) map.set(emoji, { emoji, count: 0, mine: false });
-    const item = map.get(emoji); item.count++;
-    if (currentUser && uid === currentUser.uid) item.mine = true;
-  });
-  return Array.from(map.values());
-}
-async function toggleReaction(msgKey, emoji) {
-  if (!currentUser || !currentChatId || !msgKey) return;
-  const rRef = ref(db, `chatReactions/${currentChatId}/${msgKey}/${currentUser.uid}`);
-  const cur = reactionsCache[msgKey]?.[currentUser.uid];
-  try {
-    if (cur === emoji) { await remove(rRef); if (reactionsCache[msgKey]) delete reactionsCache[msgKey][currentUser.uid]; }
-    else { await set(rRef, emoji); if (!reactionsCache[msgKey]) reactionsCache[msgKey] = {}; reactionsCache[msgKey][currentUser.uid] = emoji; }
-    updateReactionDom(msgKey);
-  } catch (e) { showBanner('リアクションの更新に失敗しました'); }
-}
-function updateReactionDom(msgKey) {
-  const container = messagesContainer.querySelector(`[data-reactions-for="${msgKey}"]`); if (!container) return;
-  const summary = getReactionSummary(msgKey);
-  if (!summary.length) { container.innerHTML = ''; return; }
-  container.innerHTML = summary.map(item => `<button type="button" class="reaction-chip ${item.mine ? 'mine' : ''}" data-emoji="${escapeHtml(item.emoji)}"><span>${escapeHtml(item.emoji)}</span><span class="reaction-count">${item.count}</span></button>`).join('');
-  container.querySelectorAll('.reaction-chip').forEach(btn => { btn.addEventListener('click', (e) => { e.stopPropagation(); toggleReaction(msgKey, btn.dataset.emoji); }); });
-}
-
-const REACTION_CHOICES = ['👍','❤️','😂','😮','😢','🙏','🎉','🔥','🎄','❄️'];
-function openReactionPicker(msgKey, anchorEl) {
-  closeReactionPicker();
-  const picker = document.createElement('div'); picker.className = 'reaction-picker';
-  REACTION_CHOICES.forEach(emoji => {
-    const b = document.createElement('button'); b.type = 'button'; b.style.fontSize = '18px'; b.textContent = emoji;
-    b.addEventListener('click', async (e) => { e.stopPropagation(); closeReactionPicker(); await toggleReaction(msgKey, emoji); });
-    picker.appendChild(b);
-  });
-  document.body.appendChild(picker); currentReactionPicker = picker;
-  const rect = anchorEl.getBoundingClientRect(); const pRect = picker.getBoundingClientRect();
-  let left = rect.left - pRect.width / 2 + rect.width / 2;
-  if (left + pRect.width > window.innerWidth - 12) left = window.innerWidth - pRect.width - 12;
-  if (left < 12) left = 12;
-  let top = rect.top - pRect.height - 8; if (top < 12) top = rect.bottom + 8;
-  picker.style.left = left + 'px'; picker.style.top = top + 'px';
-}
-function closeReactionPicker() { if (currentReactionPicker && currentReactionPicker.parentNode) currentReactionPicker.parentNode.removeChild(currentReactionPicker); currentReactionPicker = null; }
-
-function closeMsgMenu() {
-  if (openMenuEl && openMenuEl.parentNode) openMenuEl.parentNode.removeChild(openMenuEl);
-  openMenuEl = null; openMenuKey = null;
-  document.querySelectorAll('.msg-menu-btn.open').forEach(b=>b.classList.remove('open'));
-}
-function openMsgMenu(msg, btnEl) {
-  const key = msg._key;
-  if (openMenuKey === key && openMenuEl) { closeMsgMenu(); return; }
-  closeMsgMenu(); closeReactionPicker();
-  openMenuKey = key; btnEl.classList.add('open');
-  const isMine = currentUser && msg.authorUid === currentUser.uid;
-  const popup = document.createElement('div'); popup.className = 'msg-menu-popup';
-
-  const replyBtn = document.createElement('button');
-  replyBtn.innerHTML = `${iconReply(16, '#0284c7')} 返信`;
-  replyBtn.addEventListener('click', (e) => { e.stopPropagation(); closeMsgMenu(); setReplyTo({ msgKey: key, authorUid: msg.authorUid, authorName: msg.authorName || getProfileForUid(msg.authorUid).nickname, content: msg.content || '', hasFile: !!(msg.file && msg.file.dataUrl) }); });
-  popup.appendChild(replyBtn);
-
-  const reactBtn = document.createElement('button');
-  reactBtn.innerHTML = `${iconSmile(16, '#dc2626')} リアクション`;
-  reactBtn.addEventListener('click', (e) => { e.stopPropagation(); closeMsgMenu(); openReactionPicker(key, btnEl); });
-  popup.appendChild(reactBtn);
-
-  if (msg.content) {
-    const copyBtn = document.createElement('button');
-    copyBtn.innerHTML = `${iconCopy(16, '#16a34a')} コピー`;
-    copyBtn.addEventListener('click', (e) => {
-      e.stopPropagation(); closeMsgMenu();
-      const ta = document.createElement('textarea'); ta.value = msg.content; document.body.appendChild(ta); ta.select();
-      try { document.execCommand('copy'); } catch(err) {}
-      document.body.removeChild(ta);
-      showBanner('コピーしました', false);
-    });
-    popup.appendChild(copyBtn);
-  }
-  if (isMine && !msg.file && !msg.sticker) {
-    const editBtn = document.createElement('button');
-    editBtn.innerHTML = `${iconEdit(16, '#0369a1')} 編集`;
-    editBtn.addEventListener('click', (e) => { e.stopPropagation(); closeMsgMenu(); editingMsgKey = key; document.getElementById('editMsgInput').value = msg.content || ''; document.getElementById('editMsgModal').classList.remove('hidden'); document.getElementById('editMsgInput').focus(); });
-    popup.appendChild(editBtn);
-  }
-  if (isMine) {
-    const delBtn = document.createElement('button');
-    delBtn.className = 'danger';
-    delBtn.innerHTML = `${iconTrashDanger(16, '#dc2626')} 削除`;
-    delBtn.addEventListener('click', async (e) => { e.stopPropagation(); closeMsgMenu(); try { await remove(ref(db, `chatMessages/${currentChatId}/${key}`)); } catch (err) { showBanner('削除に失敗しました: ' + err.message); } });
-    popup.appendChild(delBtn);
-  }
-  document.body.appendChild(popup); openMenuEl = popup;
-  const rect = btnEl.getBoundingClientRect(); const pRect = popup.getBoundingClientRect();
-  let left = isMine ? rect.left - pRect.width - 6 : rect.right + 6;
-  if (left + pRect.width > window.innerWidth - 12) left = window.innerWidth - pRect.width - 12;
-  if (left < 12) left = 12;
-  let top = rect.top; if (top + pRect.height > window.innerHeight - 12) top = window.innerHeight - pRect.height - 12;
-  if (top < 12) top = 12;
-  popup.style.left = left + 'px'; popup.style.top = top + 'px';
-}
-
-function closeChatHeaderMenu() { if (openChatHeaderMenuEl && openChatHeaderMenuEl.parentNode) openChatHeaderMenuEl.parentNode.removeChild(openChatHeaderMenuEl); openChatHeaderMenuEl = null; }
-function openChatHeaderMenu(btnEl) {
-  if (openChatHeaderMenuEl) { closeChatHeaderMenu(); return; }
-  const chat = chatsCache[currentChatId]; if (!chat) return;
-  const popup = document.createElement('div'); popup.className = 'chat-header-menu-popup';
-  const addBtn = document.createElement('button');
-  addBtn.innerHTML = `${iconUsers(16, '#0284c7')} メンバーを追加`;
-  addBtn.addEventListener('click', (e) => { e.stopPropagation(); closeChatHeaderMenu(); addMemberTargetProfile = null; document.getElementById('addMemberEmailInput').value = ''; document.getElementById('addMemberSearchMsg').textContent = ''; document.getElementById('addMemberResultBox').innerHTML = '<span style="font-size:11px;color:#94a3b8;">メールアドレスを入力して検索してください</span>'; document.getElementById('addMemberModal').classList.remove('hidden'); });
-  popup.appendChild(addBtn);
-
-  const leaveBtn = document.createElement('button');
-  leaveBtn.className = 'danger';
-  leaveBtn.innerHTML = `${iconLeave(16, '#dc2626')} チャットを退出`;
-  leaveBtn.addEventListener('click', async (e) => {
-    e.stopPropagation(); closeChatHeaderMenu();
-    const cid = currentChatId;
-    try {
-      await remove(ref(db, `userChats/${currentUser.uid}/${cid}`));
-      await remove(ref(db, `chatMeta/${cid}/members/${currentUser.uid}`));
-      delete chatsCache[cid];
-      if (chatLatestListeners[cid]) { try { chatLatestListeners[cid](); } catch(err){} delete chatLatestListeners[cid]; }
-      backToChatList(); renderChatList(); showBanner('チャットを退出しました', false);
-    } catch (err) { showBanner('退出に失敗しました: ' + err.message); }
-  });
-  popup.appendChild(leaveBtn);
-
-  document.body.appendChild(popup); openChatHeaderMenuEl = popup;
-  const rect = btnEl.getBoundingClientRect(); const pRect = popup.getBoundingClientRect();
-  let left = rect.right - pRect.width; if (left < 12) left = 12;
-  popup.style.left = left + 'px'; popup.style.top = (rect.bottom + 6) + 'px';
-}
-document.getElementById('chatHeaderMenuBtn').addEventListener('click', (e) => { e.stopPropagation(); openChatHeaderMenu(e.currentTarget); });
-document.addEventListener('click', () => { closeMsgMenu(); closeChatHeaderMenu(); closeReactionPicker(); });
-
-function renderMessageElement(msg, index) {
-  const key = msg._key;
-  if (msg.system) {
-    const div = document.createElement('div');
-    div.className = 'system-message';
-    div.dataset.msgKey = key;
-    div.innerHTML = `<span>${escapeHtml(msg.content)}</span>`;
-    return div;
-  }
-  const isMine = currentUser && msg.authorUid === currentUser.uid;
-  const profile = getProfileForUid(msg.authorUid);
-  const displayName = msg.authorName || profile.nickname;
-  const displayAvatar = profile.avatar || msg.authorAvatar || DEFAULT_AVATAR;
-  const prev = index > 0 ? messagesCache[index - 1] : null;
-  const next = index < messagesCache.length - 1 ? messagesCache[index + 1] : null;
-  const sameAsPrev = prev && !prev.system && prev.authorUid === msg.authorUid && isSameDay(prev.createdAt, msg.createdAt) && ((msg.createdAt || 0) - (prev.createdAt || 0) < 120000);
-  const sameAsNext = next && !next.system && next.authorUid === msg.authorUid && isSameDay(next.createdAt, msg.createdAt) && ((next.createdAt || 0) - (msg.createdAt || 0) < 120000);
-
-  const row = document.createElement('div');
-  row.className = 'msg-row' + (isMine ? ' mine' : '') + (sameAsPrev ? ' msg-grouped' : '');
-  row.dataset.msgKey = key;
-  row.dataset.msgAuthorUid = msg.authorUid || '';
-
-  const avatarSlot = document.createElement('div');
-  avatarSlot.className = 'msg-avatar-slot' + (isMine || sameAsNext ? ' empty' : '');
-  if (!isMine && !sameAsNext) {
-    const onlineClass = isUserOnline(msg.authorUid) ? 'online' : '';
-    avatarSlot.innerHTML = `<span class="avatar-online-wrap"><img class="avatar-sm" data-profile-avatar src="${escapeHtml(displayAvatar)}" alt=""><span class="online-dot small ${onlineClass}" data-presence-msg-uid="${escapeHtml(msg.authorUid||'')}"></span></span>`;
-  }
-
-  const body = document.createElement('div');
-  body.className = 'msg-body';
-
-  if (!sameAsPrev) {
-    const meta = document.createElement('div');
-    meta.className = 'msg-meta';
-    meta.innerHTML = (!isMine ? `<span class="name" data-profile-name>${escapeHtml(displayName)}</span>` : '') + `<span class="time">${formatTime(msg.createdAt)}</span>` + (msg.edited ? `<span class="edited-label">(編集済み)</span>` : '');
-    body.appendChild(meta);
-  }
-
-  const bubbleWrap = document.createElement('div');
-  bubbleWrap.className = 'msg-bubble-wrap';
-  const bubble = document.createElement('div');
-  const isStickerOnly = !!(msg.sticker && msg.sticker.dataUrl && !msg.content);
-  bubble.className = 'msg-bubble' + (isStickerOnly ? ' sticker-only' : '');
-
-  if (msg.replyTo) {
-    const rq = document.createElement('div');
-    rq.className = 'reply-quote';
-    const rqText = msg.replyTo.content || (msg.replyTo.hasFile ? '画像' : '');
-    rq.innerHTML = `<div class="reply-name">${escapeHtml(msg.replyTo.authorName || '')}</div><div>${escapeHtml(rqText)}</div>`;
-    rq.addEventListener('click', () => {
-      const target = messagesContainer.querySelector(`[data-msg-key="${msg.replyTo.msgKey}"]`);
-      if (target) { target.scrollIntoView({ behavior:'smooth', block:'center' }); target.style.background = '#fef2f2'; setTimeout(() => { target.style.background = ''; }, 1000); }
-    });
-    bubble.appendChild(rq);
-  }
-
-  if (msg.content) {
-    const cDiv = document.createElement('div');
-    cDiv.className = 'msg-content';
-    cDiv.innerHTML = formatContent(msg.content);
-    bubble.appendChild(cDiv);
-  }
-
-  if (msg.file && msg.file.dataUrl) {
-    const fDiv = document.createElement('div');
-    fDiv.className = 'msg-file' + (!msg.content ? ' only-file' : '');
-    const img = document.createElement('img');
-    img.src = msg.file.dataUrl;
-    img.alt = msg.file.name || '';
-    img.addEventListener('click', () => { lightboxImg.src = msg.file.dataUrl; lightbox.classList.add('show'); });
-    fDiv.appendChild(img);
-    bubble.appendChild(fDiv);
-  }
-
-  if (msg.sticker && msg.sticker.dataUrl) {
-    const sDiv = document.createElement('div');
-    sDiv.className = 'msg-sticker';
-    const sImg = document.createElement('img');
-    sImg.src = msg.sticker.dataUrl;
-    sImg.alt = 'sticker';
-    sImg.addEventListener('click', () => { lightboxImg.src = msg.sticker.dataUrl; lightbox.classList.add('show'); });
-    sDiv.appendChild(sImg);
-    bubble.appendChild(sDiv);
-  }
-
-  const menuBtn = document.createElement('button');
-  menuBtn.type = 'button';
-  menuBtn.className = 'msg-menu-btn';
-  menuBtn.innerHTML = iconMore(14, '#64748b');
-  menuBtn.addEventListener('click', (e) => { e.stopPropagation(); openMsgMenu(msg, menuBtn); });
-
-  bubbleWrap.appendChild(bubble);
-  bubbleWrap.appendChild(menuBtn);
-  body.appendChild(bubbleWrap);
-
-  const rxDiv = document.createElement('div');
-  rxDiv.className = 'msg-reactions';
-  rxDiv.dataset.reactionsFor = key;
-  body.appendChild(rxDiv);
-
-  if (isMine && !sameAsNext) {
-    const rDiv = document.createElement('div');
-    rDiv.className = 'read-receipt';
-    rDiv.dataset.readFor = key;
-    body.appendChild(rDiv);
-  }
-
-  row.appendChild(avatarSlot);
-  row.appendChild(body);
-  return row;
-}
-
-function updateReadReceipts() {
-  if (!currentUser || !currentChatId) return;
-  const chat = chatsCache[currentChatId]; if (!chat || !chat.members) return;
-  const otherUids = Object.keys(chat.members).filter(u => u !== currentUser.uid); if (!otherUids.length) return;
-  messagesContainer.querySelectorAll('[data-read-for]').forEach(el => {
-    const msgKey = el.dataset.readFor;
-    const msg = messagesCache.find(m => m._key === msgKey);
-    if (!msg || !msg.createdAt) { el.innerHTML = ''; return; }
-    let readCount = 0;
-    otherUids.forEach(uid => { const rt = readsCache[uid] || 0; if (rt >= msg.createdAt) readCount++; });
-    el.innerHTML = readCount > 0 ? `${iconCheck(12, '#16a34a')} 既読${readCount > 1 ? ' ' + readCount : ''}` : '';
-  });
-}
-
-function scrollMessagesToBottom(smooth = false) {
-  chatMessagesWrap.scrollTo({ top: chatMessagesWrap.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
-  unreadInChat = 0; updateScrollButton();
-}
-
-function renderAllMessages() {
-  messagesContainer.innerHTML = '';
-  let lastTs = null;
-  messagesCache.forEach((msg, i) => {
-    if (msg.createdAt && (!lastTs || !isSameDay(lastTs, msg.createdAt))) {
-      const div = document.createElement('div');
-      div.className = 'date-divider';
-      div.innerHTML = `<span>${formatDateDivider(msg.createdAt)}</span>`;
-      messagesContainer.appendChild(div);
-      lastTs = msg.createdAt;
+  entries.forEach(c => {
+    const isGroup = c.type === 'group';
+    const memberUids = c.members ? Object.keys(c.members).filter(u => c.members[u]) : [];
+    const others = memberUids.filter(u => u !== currentUser?.uid);
+    let displayName = c.name || 'チャット';
+    let avatarHtml = '';
+    if (isGroup) {
+      displayName = c.name || `グループ (${memberUids.length}人)`;
+      const show = others.slice(0, 3);
+      avatarHtml = `<div class="group-avatars">${show.map(u => `<img class="avatar-sm" src="${escapeHtml(getProfileForUid(u).avatar)}" alt="">`).join('')}</div>`;
+    } else {
+      const otherUid = others[0];
+      const p = getProfileForUid(otherUid);
+      displayName = p.nickname;
+      avatarHtml = `<span class="avatar-online-wrap"><img class="avatar" src="${escapeHtml(p.avatar)}" alt=""><span class="online-dot ${isUserOnline(otherUid) ? 'online' : ''}" data-presence-uid="${escapeHtml(otherUid || '')}"></span></span>`;
     }
-    const el = renderMessageElement(msg, i);
-    messagesContainer.appendChild(el);
-    updateReactionDom(msg._key);
+    const unread = unreadCounts[c.id] || 0;
+    const item = document.createElement('div');
+    item.className = 'chat-item' + (unread > 0 ? ' unread' : '');
+    item.innerHTML = `
+      <div class="chat-item-avatar-wrap">${avatarHtml}${unread > 0 ? '<span class="unread-dot"></span>' : ''}</div>
+      <div class="chat-item-body">
+        <div class="chat-item-name">${escapeHtml(displayName)}${isGroup ? ` <span style="font-size:11px;color:#16a34a;font-weight:600;">(${memberUids.length})</span>` : ''}</div>
+        <div class="chat-item-last">${escapeHtml(c.lastMessage || 'メッセージはありません')}</div>
+      </div>
+      <div class="chat-item-side">
+        <div class="chat-item-time">${formatChatListTime(c.lastMessageAt)}</div>
+        ${unread > 0 ? `<div class="chat-item-badge">${unread > 99 ? '99+' : unread}</div>` : ''}
+      </div>
+    `;
+    item.addEventListener('click', () => openChat(c.id));
+    chatListContainer.appendChild(item);
   });
-  updateReadReceipts();
-  if (isNearBottom) scrollMessagesToBottom();
-  else updateScrollButton();
 }
 
-function renderTypingIndicator() {
-  if (!currentUser || !currentChatId) { typingIndicatorSlot.innerHTML = ''; return; }
-  const now = Date.now();
-  const active = Object.entries(typingCache).filter(([uid, t]) => uid !== currentUser.uid && t && t.at && (now - t.at) < TYPING_TIMEOUT_MS);
-  if (!active.length) { typingIndicatorSlot.innerHTML = ''; return; }
-  const names = active.map(([uid, t]) => t.nickname || getProfileForUid(uid).nickname);
-  const label = names.length === 1 ? `${names[0]}が入力中` : `${names.join('、')}が入力中`;
-  typingIndicatorSlot.innerHTML = `<div class="typing-indicator-row"><div class="msg-avatar-slot empty"></div><div class="typing-bubble"><span class="typing-label">${escapeHtml(label)}</span><div class="typing-dots"><span></span><span></span><span></span></div></div></div>`;
-  if (isNearBottom) scrollMessagesToBottom();
-}
-function notifyTyping() {
-  if (!currentUser || !currentChatId) return;
-  if (!isCurrentlyTyping) {
-    isCurrentlyTyping = true;
-    const tRef = ref(db, `chatTyping/${currentChatId}/${currentUser.uid}`);
-    set(tRef, { nickname: myProfile.nickname || '名無しさん', at: Date.now() }).catch(()=>{});
-    onDisconnect(tRef).remove().catch(()=>{});
+function updateChatHeaderPresence() {
+  if (!currentChatId) return;
+  const chat = chatsCache[currentChatId]; if (!chat) return;
+  const meta = document.getElementById('currentChatMeta'); if (!meta) return;
+  if (chat.type === 'group') {
+    const memberUids = chat.members ? Object.keys(chat.members).filter(u => chat.members[u]) : [];
+    const onlineCount = memberUids.filter(u => isUserOnline(u)).length;
+    meta.innerHTML = `<button type="button" class="member-list-trigger" id="headerMemberListBtn">👥 ${memberUids.length}人（オンライン ${onlineCount}人）</button>`;
+    const trigger = document.getElementById('headerMemberListBtn');
+    if (trigger) trigger.addEventListener('click', () => openGroupMembersModal(currentChatId));
+  } else {
+    const otherUid = getOtherDirectUid(chat);
+    const online = isUserOnline(otherUid);
+    meta.innerHTML = `<span class="online-label ${online ? '' : 'offline'}"><span class="online-dot ${online ? 'online' : ''}"></span>${online ? 'オンライン' : 'オフライン'}</span>`;
   }
-  clearTimeout(typingTimeout);
-  typingTimeout = setTimeout(() => { isCurrentlyTyping = false; remove(ref(db, `chatTyping/${currentChatId}/${currentUser.uid}`)).catch(()=>{}); }, TYPING_TIMEOUT_MS);
 }
 
-async function openChat(chatId) {
+function updateChatHeader() {
+  if (!currentChatId) return;
+  const chat = chatsCache[currentChatId]; if (!chat) return;
+  const nameEl = document.getElementById('currentChatName');
+  const avWrap = document.getElementById('chatHeaderAvatars');
+  if (chat.type === 'group') {
+    const memberUids = chat.members ? Object.keys(chat.members).filter(u => chat.members[u]) : [];
+    nameEl.textContent = chat.name || `グループ (${memberUids.length}人)`;
+    const others = memberUids.filter(u => u !== currentUser?.uid).slice(0, 3);
+    avWrap.innerHTML = `<div class="group-avatars">${others.map(u => `<img class="avatar-sm" src="${escapeHtml(getProfileForUid(u).avatar)}" alt="">`).join('')}</div>`;
+  } else {
+    const otherUid = getOtherDirectUid(chat);
+    const p = getProfileForUid(otherUid);
+    nameEl.textContent = p.nickname;
+    avWrap.innerHTML = `<span class="avatar-online-wrap"><img class="avatar" src="${escapeHtml(p.avatar)}" alt=""><span class="online-dot ${isUserOnline(otherUid) ? 'online' : ''}" data-presence-uid="${escapeHtml(otherUid || '')}"></span></span>`;
+  }
+  updateChatHeaderPresence();
+  updateChatCallButton();
+}
+
+function scrollMessagesToBottom() { chatMessagesWrap.scrollTop = chatMessagesWrap.scrollHeight; unreadInChat = 0; updateScrollButton(); }
+chatMessagesWrap.addEventListener('scroll', () => {
+  const dist = chatMessagesWrap.scrollHeight - chatMessagesWrap.scrollTop - chatMessagesWrap.clientHeight;
+  isNearBottom = dist < 100;
+  if (isNearBottom) { unreadInChat = 0; if (currentChatId) markChatAsRead(currentChatId); }
+  updateScrollButton();
+});
+scrollToBottomBtn.addEventListener('click', () => { isNearBottom = true; scrollMessagesToBottom(); if (currentChatId) markChatAsRead(currentChatId); });
+
+function openChat(chatId) {
+  if (!chatId || !chatsCache[chatId]) return;
+  if (unsubs.messages) { try { unsubs.messages(); } catch(e) {} unsubs.messages = null; }
+  if (unsubs.reads) { try { unsubs.reads(); } catch(e) {} unsubs.reads = null; }
+  if (unsubs.typing) { try { unsubs.typing(); } catch(e) {} unsubs.typing = null; }
+  if (unsubs.reactions) { try { unsubs.reactions(); } catch(e) {} unsubs.reactions = null; }
+
   currentChatId = chatId;
   chatListView.style.display = 'none';
   chatView.style.display = 'flex';
   updateChatHeader();
   watchGroupCallForChat(chatId);
-  messagesContainer.innerHTML = '<div style="text-align:center;color:#94a3b8;padding:20px;"><span class="loading-spinner"></span>読み込み中...</div>';
-  isNearBottom = true; unreadInChat = 0; updateScrollButton();
-  if (unsubs.messages) { try { unsubs.messages(); } catch(e) {} }
-  const mQuery = query(ref(db, `chatMessages/${chatId}`), orderByChild('createdAt'), limitToLast(MESSAGES_LIMIT));
-  unsubs.messages = onValue(mQuery, (snap) => {
-    messagesCache = [];
-    if (snap.exists()) { snap.forEach(c => { const v = c.val(); if (v) { v._key = c.key; messagesCache.push(v); } }); messagesCache.sort((a,b)=>(a.createdAt||0)-(b.createdAt||0)); }
-    renderAllMessages();
-    markChatAsRead(chatId);
-  }, (err) => { messagesContainer.innerHTML = `<div style="text-align:center;color:#dc2626;padding:20px;">読み込み失敗: ${escapeHtml(err.message)}</div>`; });
+  clearReply();
+  pendingMessageFile = null;
+  document.getElementById('messagePreviewBox').classList.remove('show');
+  isNearBottom = true; unreadInChat = 0;
+  markChatAsRead(chatId);
 
-  if (unsubs.reads) { try { unsubs.reads(); } catch(e) {} }
-  unsubs.reads = onValue(ref(db, `chatReads/${chatId}`), (snap) => { readsCache = snap.exists() ? snap.val() : {}; updateReadReceipts(); }, () => {});
-
-  if (unsubs.typing) { try { unsubs.typing(); } catch(e) {} }
-  typingCache = {};
-  unsubs.typing = onValue(ref(db, `chatTyping/${chatId}`), (snap) => { typingCache = snap.exists() ? snap.val() : {}; renderTypingIndicator(); }, () => {});
-
-  if (unsubs.reactions) { try { unsubs.reactions(); } catch(e) {} }
-  reactionsCache = {};
-  unsubs.reactions = onValue(ref(db, `chatReactions/${chatId}`), (snap) => {
-    reactionsCache = snap.exists() ? snap.val() : {};
-    messagesCache.forEach(m => updateReactionDom(m._key));
+  unsubs.messages = onValue(query(ref(db, `chatMessages/${chatId}`), orderByChild('createdAt'), limitToLast(MESSAGES_LIMIT)), (snap) => {
+    const arr = [];
+    if (snap.exists()) { snap.forEach(child => { arr.push(Object.assign({ key: child.key }, child.val())); }); }
+    messagesCache = arr.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    renderMessages();
+    if (isNearBottom) scrollMessagesToBottom();
+    else updateScrollButton();
   }, () => {});
+
+  unsubs.reads = onValue(ref(db, `chatReads/${chatId}`), (snap) => { readsCache = snap.val() || {}; renderMessages(); }, () => {});
+  unsubs.reactions = onValue(ref(db, `chatReactions/${chatId}`), (snap) => { reactionsCache = snap.val() || {}; renderMessages(); }, () => {});
+  unsubs.typing = onValue(ref(db, `chatTyping/${chatId}`), (snap) => { typingCache = snap.val() || {}; renderTypingIndicator(); }, () => {});
 }
 
-function backToChatList() {
+document.getElementById('backToChatListBtn').addEventListener('click', () => {
   if (unsubs.messages) { try { unsubs.messages(); } catch(e) {} unsubs.messages = null; }
   if (unsubs.reads) { try { unsubs.reads(); } catch(e) {} unsubs.reads = null; }
   if (unsubs.typing) { try { unsubs.typing(); } catch(e) {} unsubs.typing = null; }
   if (unsubs.reactions) { try { unsubs.reactions(); } catch(e) {} unsubs.reactions = null; }
   if (unsubs.groupCallWatch) { try { unsubs.groupCallWatch(); } catch(e) {} unsubs.groupCallWatch = null; }
-  if (currentChatId && currentUser && isCurrentlyTyping) { isCurrentlyTyping = false; remove(ref(db, `chatTyping/${currentChatId}/${currentUser.uid}`)).catch(()=>{}); }
-  activeGroupCallInfo = null;
-  updateGroupCallBanner();
-  currentChatId = null; messagesCache = []; typingCache = {}; reactionsCache = {};
-  typingIndicatorSlot.innerHTML = ''; clearReply(); closeStickerPicker();
-  chatView.style.display = 'none'; chatListView.style.display = 'flex';
+  currentChatId = null;
+  chatView.style.display = 'none';
+  chatListView.style.display = 'flex';
   renderChatList();
-  updateChatCallButton();
+});
+
+function renderTypingIndicator() {
+  if (!currentUser) { typingIndicatorSlot.innerHTML = ''; return; }
+  const now = Date.now();
+  const active = Object.entries(typingCache || {}).filter(([uid, val]) => uid !== currentUser.uid && val && (now - (val.at || 0)) < TYPING_TIMEOUT_MS);
+  if (!active.length) { typingIndicatorSlot.innerHTML = ''; return; }
+  const names = active.map(([uid, val]) => val.nickname || getProfileForUid(uid).nickname).slice(0, 2).join('、');
+  typingIndicatorSlot.innerHTML = `<div class="typing-indicator-row"><div class="msg-avatar-slot"></div><div class="typing-bubble"><span class="typing-label">${escapeHtml(names)}が入力中</span><span class="typing-dots"><span></span><span></span><span></span></span></div></div>`;
 }
-document.getElementById('backToChatListBtn').addEventListener('click', backToChatList);
 
-let pendingFileData = null;
-const msgInput = document.getElementById('messageInput');
-const msgFileInput = document.getElementById('messageFileInput');
-msgInput.addEventListener('input', function() { this.style.height = 'auto'; this.style.height = Math.min(this.scrollHeight, 140) + 'px'; notifyTyping(); });
-msgInput.addEventListener('keydown', function(e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); document.getElementById('messageForm').dispatchEvent(new Event('submit')); } });
-msgFileInput.addEventListener('change', function(e) {
-  const file = e.target.files[0]; if (!file) return;
-  if (file.size > 1400000) { showBanner('ファイルサイズが大きすぎます（1.4MB以下にしてください）'); e.target.value = ''; return; }
-  const reader = new FileReader();
-  reader.onload = () => {
-    pendingFileData = { name: file.name, type: file.type, size: file.size, dataUrl: reader.result };
-    document.getElementById('messagePreviewImg').src = file.type.startsWith('image/') ? reader.result : makeAvatarSvg('#0284c7','smile');
-    document.getElementById('messagePreviewInfo').textContent = `${file.name} (${Math.round(file.size/1024)}KB)`;
-    document.getElementById('messagePreviewBox').classList.add('show');
-  };
-  reader.readAsDataURL(file);
+function getReadReceiptCount(msg) {
+  if (!currentUser || !msg || msg.authorUid !== currentUser.uid || !msg.createdAt) return 0;
+  let count = 0;
+  Object.entries(readsCache || {}).forEach(([uid, ts]) => { if (uid !== currentUser.uid && ts >= msg.createdAt) count++; });
+  return count;
+}
+
+const REACTION_EMOJIS = ['👍','❤️','😂','😮','😢','🙏','🔥','🎉'];
+function closeAllMenus() {
+  if (openMenuEl) { openMenuEl.remove(); openMenuEl = null; openMenuKey = null; }
+  if (openChatHeaderMenuEl) { openChatHeaderMenuEl.remove(); openChatHeaderMenuEl = null; }
+  if (currentReactionPicker) { currentReactionPicker.remove(); currentReactionPicker = null; }
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.msg-menu-btn') && !e.target.closest('.msg-menu-popup') && !e.target.closest('.chat-header-menu-btn') && !e.target.closest('.chat-header-menu-popup') && !e.target.closest('.reaction-picker')) closeAllMenus();
 });
-document.getElementById('msgPreviewRemoveBtn').addEventListener('click', () => { pendingFileData = null; msgFileInput.value = ''; document.getElementById('messagePreviewBox').classList.remove('show'); });
 
-document.getElementById('messageForm').addEventListener('submit', async (e) => {
-  e.preventDefault(); if (!currentUser || !currentChatId) return;
-  const text = msgInput.value.trim(); if (!text && !pendingFileData) return;
-  const sendBtn = document.getElementById('sendBtn'); sendBtn.disabled = true;
-  try {
-    const now = Date.now(); const msgRef = push(ref(db, `chatMessages/${currentChatId}`));
-    const payload = { authorUid: currentUser.uid, authorName: myProfile.nickname || currentUser.displayName || '名無しさん', authorAvatar: myProfile.avatar || DEFAULT_AVATAR, content: text, createdAt: now, clientMsgId: msgRef.key };
-    if (pendingFileData) payload.file = { name: pendingFileData.name, type: pendingFileData.type, size: pendingFileData.size, dataUrl: pendingFileData.dataUrl };
-    if (replyingTo) { payload.replyTo = { msgKey: replyingTo.msgKey, authorUid: replyingTo.authorUid, authorName: replyingTo.authorName, content: replyingTo.content || '', hasFile: !!replyingTo.hasFile }; clearReply(); }
-    await set(msgRef, payload);
-    const lastMsgText = text || (pendingFileData ? `[画像] ${pendingFileData.name}` : '');
-    const chat = chatsCache[currentChatId];
-    if (chat && chat.members) {
-      const updates = {};
-      Object.keys(chat.members).forEach(uid => { updates[`userChats/${uid}/${currentChatId}/lastMessage`] = lastMsgText; updates[`userChats/${uid}/${currentChatId}/lastMessageAt`] = now; updates[`userChats/${uid}/${currentChatId}/lastSenderUid`] = currentUser.uid; });
-      await update(ref(db), updates);
+function openReactionPicker(anchorEl, msgKey) {
+  closeAllMenus();
+  const picker = document.createElement('div'); picker.className = 'reaction-picker';
+  REACTION_EMOJIS.forEach(emoji => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = emoji; b.style.fontSize = '18px';
+    b.addEventListener('click', async (e) => {
+      e.stopPropagation(); closeAllMenus();
+      try {
+        const cur = reactionsCache[msgKey] && reactionsCache[msgKey][currentUser.uid];
+        if (cur === emoji) await remove(ref(db, `chatReactions/${currentChatId}/${msgKey}/${currentUser.uid}`));
+        else await set(ref(db, `chatReactions/${currentChatId}/${msgKey}/${currentUser.uid}`), emoji);
+      } catch (err) { showBanner('リアクションに失敗しました'); }
+    });
+    picker.appendChild(b);
+  });
+  document.body.appendChild(picker); currentReactionPicker = picker;
+  const r = anchorEl.getBoundingClientRect(); const pr = picker.getBoundingClientRect();
+  let left = r.left; if (left + pr.width > window.innerWidth - 8) left = window.innerWidth - pr.width - 8;
+  let top = r.top - pr.height - 6; if (top < 8) top = r.bottom + 6;
+  picker.style.left = Math.max(8, left) + 'px'; picker.style.top = top + 'px';
+}
+
+function setReply(msg) {
+  replyingTo = { msgKey: msg.key, authorUid: msg.authorUid, authorName: getProfileForUid(msg.authorUid).nickname, content: msg.content || '', hasFile: !!msg.file };
+  document.getElementById('replyPreviewName').textContent = replyingTo.authorName;
+  document.getElementById('replyPreviewText').textContent = replyingTo.content || (replyingTo.hasFile ? '[画像]' : '[メッセージ]');
+  document.getElementById('replyPreviewBox').classList.add('show');
+  document.getElementById('messageInput').focus();
+}
+function clearReply() { replyingTo = null; document.getElementById('replyPreviewBox').classList.remove('show'); }
+document.getElementById('replyPreviewCloseBtn').addEventListener('click', clearReply);
+
+function renderMessages() {
+  if (!currentUser || !currentChatId) return;
+  messagesContainer.innerHTML = '';
+  let lastDate = null, lastAuthor = null;
+
+  messagesCache.forEach(msg => {
+    if (!msg) return;
+    if (!lastDate || !isSameDay(lastDate, msg.createdAt)) {
+      const div = document.createElement('div'); div.className = 'date-divider';
+      div.innerHTML = `<span>${formatDateDivider(msg.createdAt)}</span>`;
+      messagesContainer.appendChild(div);
+      lastDate = msg.createdAt; lastAuthor = null;
     }
-    await pruneOldMessages(currentChatId);
-    msgInput.value = ''; msgInput.style.height = 'auto';
-    pendingFileData = null; msgFileInput.value = ''; document.getElementById('messagePreviewBox').classList.remove('show');
-    isNearBottom = true; scrollMessagesToBottom();
-  } catch (err) { showBanner('送信に失敗しました: ' + err.message); }
-  finally { sendBtn.disabled = false; }
-});
+    if (msg.system) {
+      const sys = document.createElement('div'); sys.className = 'system-message';
+      sys.innerHTML = `<span>${escapeHtml(msg.content || '')}</span>`;
+      messagesContainer.appendChild(sys); lastAuthor = null; return;
+    }
+    const mine = msg.authorUid === currentUser.uid;
+    const grouped = lastAuthor === msg.authorUid;
+    lastAuthor = msg.authorUid;
+    const p = getProfileForUid(msg.authorUid);
+
+    const row = document.createElement('div');
+    row.className = `msg-row ${mine ? 'mine' : ''} ${grouped ? 'msg-grouped' : ''}`;
+    row.dataset.msgKey = msg.key; row.dataset.msgAuthorUid = msg.authorUid;
+
+    let replyHtml = '';
+    if (msg.replyTo) {
+      replyHtml = `<div class="reply-quote"><div class="reply-name">${escapeHtml(msg.replyTo.authorName || '')}</div><div>${escapeHtml(msg.replyTo.content || (msg.replyTo.hasFile ? '[画像]' : ''))}</div></div>`;
+    } else if (msg.storyReply) {
+      replyHtml = `<div class="reply-quote"><div class="reply-name">❄️ ストーリーへの返信</div><div>${escapeHtml(msg.storyReply.previewText || '')}</div></div>`;
+    }
+
+    let fileHtml = '';
+    if (msg.file && msg.file.dataUrl) {
+      fileHtml = `<div class="msg-file ${!msg.content ? 'only-file' : ''}"><img src="${escapeHtml(msg.file.dataUrl)}" alt="image" loading="lazy"></div>`;
+    }
+    let stickerHtml = '';
+    if (msg.sticker && msg.sticker.dataUrl) {
+      stickerHtml = `<div class="msg-sticker"><img src="${escapeHtml(msg.sticker.dataUrl)}" alt="sticker" loading="lazy"></div>`;
+    }
+
+    const reactionsObj = reactionsCache[msg.key] || {};
+    const emojiCounts = {};
+    Object.entries(reactionsObj).forEach(([uid, em]) => {
+      if (!emojiCounts[em]) emojiCounts[em] = { count: 0, mine: false };
+      emojiCounts[em].count++; if (uid === currentUser.uid) emojiCounts[em].mine = true;
+    });
+    const reactHtml = Object.keys(emojiCounts).length ? `<div class="msg-reactions">${Object.entries(emojiCounts).map(([em, info]) => `<span class="reaction-chip ${info.mine ? 'mine' : ''}" data-emoji="${escapeHtml(em)}">${escapeHtml(em)} <span class="reaction-count">${info.count}</span></span>`).join('')}</div>` : '';
+
+    const readCount = getReadReceiptCount(msg);
+    const readHtml = mine && readCount > 0 ? `<div class="read-receipt">${iconCheck(12, '#16a34a')} 既読${readCount > 1 ? ' ' + readCount : ''}</div>` : '';
+
+    row.innerHTML = `
+      <div class="msg-avatar-slot ${grouped ? 'empty' : ''}">
+        <span class="avatar-online-wrap">
+          <img class="avatar-sm" data-profile-avatar src="${escapeHtml(p.avatar)}" alt="">
+          <span class="online-dot small ${isUserOnline(msg.authorUid) ? 'online' : ''}" data-presence-msg-uid="${escapeHtml(msg.authorUid)}"></span>
+        </span>
+      </div>
+      <div class="msg-body">
+        ${!grouped ? `<div class="msg-meta"><span class="name" data-profile-name>${escapeHtml(p.nickname)}</span><span class="time">${formatTime(msg.createdAt)}</span>${msg.edited ? '<span class="edited-label">(編集済)</span>' : ''}</div>` : ''}
+        <div class="msg-bubble-wrap">
+          <div class="msg-bubble ${stickerHtml && !msg.content && !fileHtml ? 'sticker-only' : ''}">
+            ${replyHtml}
+            ${msg.content ? `<div class="msg-content">${formatContent(msg.content)}</div>` : ''}
+            ${fileHtml}
+            ${stickerHtml}
+          </div>
+          <button type="button" class="msg-menu-btn" title="メニュー">${iconMore(14, '#64748b')}</button>
+        </div>
+        ${reactHtml}
+        ${readHtml}
+      </div>
+    `;
+
+    row.querySelectorAll('.msg-file img, .msg-sticker img').forEach(img => {
+      img.addEventListener('click', () => { lightboxImg.src = img.src; lightbox.classList.add('show'); });
+    });
+    row.querySelectorAll('.reaction-chip').forEach(chip => {
+      chip.addEventListener('click', async () => {
+        const em = chip.dataset.emoji;
+        const cur = reactionsCache[msg.key] && reactionsCache[msg.key][currentUser.uid];
+        try {
+          if (cur === em) await remove(ref(db, `chatReactions/${currentChatId}/${msg.key}/${currentUser.uid}`));
+          else await set(ref(db, `chatReactions/${currentChatId}/${msg.key}/${currentUser.uid}`), em);
+        } catch(e) {}
+      });
+    });
+
+    const menuBtn = row.querySelector('.msg-menu-btn');
+    menuBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (openMenuKey === msg.key) { closeAllMenus(); return; }
+      closeAllMenus();
+      openMenuKey = msg.key; menuBtn.classList.add('open');
+      const popup = document.createElement('div'); popup.className = 'msg-menu-popup';
+      const btns = [
+        { label: '返信', icon: iconReply(16), onClick: () => setReply(msg) },
+        { label: 'リアクション', icon: iconSmile(16), onClick: () => openReactionPicker(menuBtn, msg.key) }
+      ];
+      if (msg.content) {
+        btns.push({
+          label: 'コピー',
+          icon: iconCopy(16),
+          onClick: async () => {
+            const ok = await copyTextToClipboard(msg.content);
+            showBanner(ok ? 'コピーしました' : 'コピーに失敗しました', !ok);
+          }
+        });
+      }
+      if (mine && msg.content) btns.push({ label: '編集', icon: iconEdit(16), onClick: () => { editingMsgKey = msg.key; document.getElementById('editMsgInput').value = msg.content; document.getElementById('editMsgModal').classList.remove('hidden'); } });
+      if (mine || isAdmin(currentUser.email)) btns.push({ label: '削除', icon: iconTrashDanger(16), danger: true, onClick: async () => { try { await remove(ref(db, `chatMessages/${currentChatId}/${msg.key}`)); await remove(ref(db, `chatReactions/${currentChatId}/${msg.key}`)); } catch(err) { showBanner('削除に失敗しました'); } } });
+
+      btns.forEach(b => {
+        const el = document.createElement('button');
+        if (b.danger) el.className = 'danger';
+        el.innerHTML = `${b.icon}<span>${b.label}</span>`;
+        el.addEventListener('click', (ev) => { ev.stopPropagation(); closeAllMenus(); b.onClick(); });
+        popup.appendChild(el);
+      });
+      document.body.appendChild(popup); openMenuEl = popup;
+      const r = menuBtn.getBoundingClientRect(); const pr = popup.getBoundingClientRect();
+      let left = r.left - pr.width + r.width; if (left < 8) left = r.left;
+      if (left + pr.width > window.innerWidth - 8) left = window.innerWidth - pr.width - 8;
+      let top = r.bottom + 4; if (top + pr.height > window.innerHeight - 8) top = r.top - pr.height - 4;
+      popup.style.left = Math.max(8, left) + 'px'; popup.style.top = Math.max(8, top) + 'px';
+    });
+
+    messagesContainer.appendChild(row);
+  });
+}
 
 document.getElementById('editMsgCancelBtn').addEventListener('click', () => { document.getElementById('editMsgModal').classList.add('hidden'); editingMsgKey = null; });
 document.getElementById('editMsgSaveBtn').addEventListener('click', async () => {
   const newText = document.getElementById('editMsgInput').value.trim();
-  if (!newText || !editingMsgKey || !currentChatId) return;
-  try { await update(ref(db, `chatMessages/${currentChatId}/${editingMsgKey}`), { content: newText, edited: true, editedAt: Date.now() }); document.getElementById('editMsgModal').classList.add('hidden'); editingMsgKey = null; showBanner('編集しました', false); }
-  catch (e) { showBanner('編集に失敗しました: ' + e.message); }
+  if (!editingMsgKey || !currentChatId || !newText) return;
+  try { await update(ref(db, `chatMessages/${currentChatId}/${editingMsgKey}`), { content: newText, edited: true, editedAt: Date.now() }); document.getElementById('editMsgModal').classList.add('hidden'); editingMsgKey = null; }
+  catch (e) { showBanner('編集に失敗しました'); }
 });
 
-/* 新規チャット＆メンバー追加 */
-function renderSelectedMembers() {
-  const box = document.getElementById('selectedMembersBox');
-  if (!pendingMembers.length) { box.innerHTML = '<span style="font-size:11px;color:#94a3b8;">まだ相手が追加されていません</span>'; return; }
-  box.innerHTML = '';
-  pendingMembers.forEach((m, idx) => {
-    const chip = document.createElement('span'); chip.className = 'member-chip';
-    chip.innerHTML = `<img src="${escapeHtml(m.avatar||DEFAULT_AVATAR)}" alt=""><span>${escapeHtml(m.nickname)}</span><span class="remove-x">&times;</span>`;
-    chip.querySelector('.remove-x').addEventListener('click', () => { pendingMembers.splice(idx, 1); renderSelectedMembers(); });
-    box.appendChild(chip);
-  });
-}
-async function findProfileByEmail(email) {
-  const target = email.trim().toLowerCase(); if (!target) return null;
-  const snap = await get(ref(db, 'chatProfiles')); if (!snap.exists()) return null;
-  let found = null;
-  snap.forEach(child => { const val = child.val(); if (val && val.email && val.email.toLowerCase() === target) found = Object.assign({ uid: child.key }, val); });
-  return found;
-}
-document.getElementById('newChatBtn').addEventListener('click', () => { pendingMembers = []; renderSelectedMembers(); document.getElementById('memberEmailInput').value = ''; document.getElementById('groupNameInput').value = ''; document.getElementById('memberSearchMsg').textContent = ''; document.getElementById('newChatModal').classList.remove('hidden'); });
-document.getElementById('newChatCancelBtn').addEventListener('click', () => { document.getElementById('newChatModal').classList.add('hidden'); });
-document.getElementById('addMemberBtn').addEventListener('click', async () => {
-  const email = document.getElementById('memberEmailInput').value.trim().toLowerCase(); const msg = document.getElementById('memberSearchMsg');
-  if (!email) { msg.style.color = '#dc2626'; msg.textContent = 'メールアドレスを入力してください'; return; }
-  if (email === currentUser.email.toLowerCase()) { msg.style.color = '#dc2626'; msg.textContent = '自分のメールアドレスは追加できません'; return; }
-  msg.style.color = '#0369a1'; msg.textContent = '検索中...';
-  try {
-    const prof = await findProfileByEmail(email);
-    if (!prof) { msg.style.color = '#dc2626'; msg.textContent = '該当するユーザーが見つかりません'; return; }
-    if (pendingMembers.some(m => m.uid === prof.uid)) { msg.style.color = '#d97706'; msg.textContent = 'すでに追加されています'; return; }
-    pendingMembers.push(prof); renderSelectedMembers();
-    document.getElementById('memberEmailInput').value = ''; msg.style.color = '#16a34a'; msg.textContent = `${prof.nickname} を追加しました`;
-  } catch (e) { msg.style.color = '#dc2626'; msg.textContent = '検索に失敗しました: ' + e.message; }
+/* メッセージ送信（Enter連打防止＆即時クリア） */
+let pendingMessageFile = null;
+const messageInput = document.getElementById('messageInput');
+messageInput.addEventListener('input', () => {
+  messageInput.style.height = 'auto'; messageInput.style.height = Math.min(140, messageInput.scrollHeight) + 'px';
+  if (!currentUser || !currentChatId) return;
+  if (!isCurrentlyTyping) { isCurrentlyTyping = true; set(ref(db, `chatTyping/${currentChatId}/${currentUser.uid}`), { nickname: myProfile.nickname || '名無しさん', at: Date.now() }).catch(()=>{}); }
+  clearTimeout(typingTimeout);
+  typingTimeout = setTimeout(() => { isCurrentlyTyping = false; remove(ref(db, `chatTyping/${currentChatId}/${currentUser.uid}`)).catch(()=>{}); }, TYPING_TIMEOUT_MS);
 });
-document.getElementById('newChatCreateBtn').addEventListener('click', async () => {
-  const msg = document.getElementById('memberSearchMsg');
-  if (!pendingMembers.length) { msg.style.color = '#dc2626'; msg.textContent = 'チャット相手を1人以上追加してください'; return; }
-  const isGroup = pendingMembers.length >= 2;
-  const gName = document.getElementById('groupNameInput').value.trim();
-  const allUids = [currentUser.uid, ...pendingMembers.map(m => m.uid)];
-  const membersMap = {}; allUids.forEach(u => { membersMap[u] = true; });
-  try {
-    if (!isGroup) {
-      const targetUid = pendingMembers[0].uid;
-      const existing = Object.values(chatsCache).find(c => c.type !== 'group' && c.members && c.members[currentUser.uid] && c.members[targetUid] && Object.keys(c.members).length === 2);
-      if (existing) { document.getElementById('newChatModal').classList.add('hidden'); openChat(existing.id); return; }
-    }
-    const newChatRef = push(ref(db, 'chatMeta')); const chatId = newChatRef.key; const now = Date.now();
-    const chatData = { id: chatId, type: isGroup ? 'group' : 'direct', name: isGroup ? (gName || `グループ（${allUids.length}人）`) : '', members: membersMap, createdBy: currentUser.uid, createdAt: now, lastMessage: '', lastMessageAt: now, lastSenderUid: currentUser.uid };
-    await set(newChatRef, chatData);
-    const updates = {};
-    allUids.forEach(uid => { updates[`userChats/${uid}/${chatId}`] = { id: chatId, type: chatData.type, name: chatData.name, members: membersMap, lastMessage: '', lastMessageAt: now, lastSenderUid: currentUser.uid }; });
-    await update(ref(db), updates);
-    document.getElementById('newChatModal').classList.add('hidden');
-    openChat(chatId);
-  } catch (e) { msg.style.color = '#dc2626'; msg.textContent = '作成に失敗しました: ' + e.message; }
+messageInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    if (e.repeat) return; // キー押しっぱなし防止
+    if (isSendingMessage) return; // 送信中ロック
+    document.getElementById('messageForm').dispatchEvent(new Event('submit', { cancelable: true }));
+  }
 });
-
-document.getElementById('addMemberSearchBtn').addEventListener('click', async () => {
-  const email = document.getElementById('addMemberEmailInput').value.trim().toLowerCase(); const msg = document.getElementById('addMemberSearchMsg'); const box = document.getElementById('addMemberResultBox');
-  if (!email) { msg.style.color = '#dc2626'; msg.textContent = 'メールアドレスを入力してください'; return; }
-  msg.style.color = '#0369a1'; msg.textContent = '検索中...';
-  try {
-    const prof = await findProfileByEmail(email);
-    if (!prof) { addMemberTargetProfile = null; msg.style.color = '#dc2626'; msg.textContent = '該当するユーザーが見つかりません'; box.innerHTML = '<span style="font-size:11px;color:#94a3b8;">見つかりませんでした</span>'; return; }
-    addMemberTargetProfile = prof; msg.style.color = '#16a34a'; msg.textContent = 'ユーザーが見つかりました';
-    box.innerHTML = `<span class="member-chip"><img src="${escapeHtml(prof.avatar||DEFAULT_AVATAR)}" alt=""><span>${escapeHtml(prof.nickname)} (${escapeHtml(prof.email)})</span></span>`;
-  } catch (e) { msg.style.color = '#dc2626'; msg.textContent = '検索に失敗しました: ' + e.message; }
-});
-document.getElementById('addMemberCancelBtn').addEventListener('click', () => { document.getElementById('addMemberModal').classList.add('hidden'); addMemberTargetProfile = null; });
-document.getElementById('addMemberConfirmBtn').addEventListener('click', async () => {
-  const msg = document.getElementById('addMemberSearchMsg');
-  if (!addMemberTargetProfile || !currentChatId) { msg.style.color = '#dc2626'; msg.textContent = '追加するユーザーを検索してください'; return; }
-  const targetUid = addMemberTargetProfile.uid; const chat = chatsCache[currentChatId]; if (!chat) return;
-  const currentMembers = Object.keys(chat.members || {});
-  if (currentMembers.includes(targetUid)) { msg.style.color = '#d97706'; msg.textContent = 'すでにメンバーです'; return; }
-  const nextMembers = {}; currentMembers.forEach(u => { nextMembers[u] = true; }); nextMembers[targetUid] = true;
-  const nextCount = Object.keys(nextMembers).length;
-  const isNowGroup = nextCount >= 3 || chat.type === 'group';
-  const nextName = chat.name || (isNowGroup ? `グループ（${nextCount}人）` : '');
-  const now = Date.now();
-  try {
-    await update(ref(db, `chatMeta/${currentChatId}`), { type: isNowGroup ? 'group' : 'direct', name: nextName, members: nextMembers });
-    const updates = {};
-    Object.keys(nextMembers).forEach(uid => { updates[`userChats/${uid}/${currentChatId}`] = { id: currentChatId, type: isNowGroup ? 'group' : 'direct', name: nextName, members: nextMembers, lastMessage: `${addMemberTargetProfile.nickname} が参加しました`, lastMessageAt: now, lastSenderUid: currentUser.uid }; });
-    await update(ref(db), updates);
-    const sysRef = push(ref(db, `chatMessages/${currentChatId}`));
-    await set(sysRef, { authorUid: currentUser.uid, authorName: myProfile.nickname, content: `${addMemberTargetProfile.nickname} が参加しました`, createdAt: now, system: true });
-    await pruneOldMessages(currentChatId);
-    document.getElementById('addMemberModal').classList.add('hidden'); addMemberTargetProfile = null;
-    updateChatHeader(); showBanner(`${addMemberTargetProfile ? addMemberTargetProfile.nickname : 'メンバー'} を追加しました`, false);
-  } catch (e) { msg.style.color = '#dc2626'; msg.textContent = '追加に失敗しました: ' + e.message; }
-});
-
-/* プロフィール設定 */
-function initPresetAvatars() {
-  const row = document.getElementById('presetAvatarRow'); row.innerHTML = '';
-  PRESET_AVATARS.forEach(url => {
-    const img = document.createElement('img'); img.className = 'preset-avatar' + (url === selectedAvatar ? ' selected' : ''); img.src = url; img.alt = '';
-    img.addEventListener('click', () => { selectedAvatar = url; uploadedAvatarDataUrl = null; document.getElementById('profileAvatarPreview').src = url; row.querySelectorAll('.preset-avatar').forEach(i => i.classList.remove('selected')); img.classList.add('selected'); document.getElementById('profileUploadMsg').textContent = ''; });
-    row.appendChild(img);
-  });
-}
-document.getElementById('profileAvatarFileInput').addEventListener('change', (e) => {
+document.getElementById('messageFileInput').addEventListener('change', (e) => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
-  const msg = document.getElementById('profileUploadMsg');
-  if (!file.type.startsWith('image/')) { msg.style.color = '#dc2626'; msg.textContent = '画像ファイルを選択してください'; return; }
-  if (file.size > 1500000) { msg.style.color = '#dc2626'; msg.textContent = '画像が大きすぎます（1.5MB以下にしてください）'; return; }
-  msg.style.color = '#0369a1'; msg.textContent = '画像を処理中...';
+  if (file.size > 1500000) { showBanner('画像は1.5MB以下にしてください'); return; }
   const reader = new FileReader();
   reader.onload = () => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const canvas = document.createElement('canvas'); const maxSize = 256;
-        let w = img.width, h = img.height;
-        if (w > h) { if (w > maxSize) { h = Math.round(h * maxSize / w); w = maxSize; } }
-        else { if (h > maxSize) { w = Math.round(w * maxSize / h); h = maxSize; } }
-        canvas.width = w; canvas.height = h;
-        const ctx = canvas.getContext('2d'); ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-        if (dataUrl.length > 900000) { msg.style.color = '#dc2626'; msg.textContent = '変換後のサイズが大きすぎます'; return; }
-        uploadedAvatarDataUrl = dataUrl; selectedAvatar = dataUrl;
-        document.getElementById('profileAvatarPreview').src = dataUrl;
-        document.querySelectorAll('#presetAvatarRow .preset-avatar').forEach(i => i.classList.remove('selected'));
-        msg.style.color = '#16a34a'; msg.textContent = 'アイコン画像をセットしました（「保存」で確定）';
-      } catch (err) { msg.style.color = '#dc2626'; msg.textContent = '画像の変換に失敗しました'; }
-    };
-    img.src = reader.result;
+    pendingMessageFile = { name: file.name, type: file.type, dataUrl: reader.result };
+    document.getElementById('messagePreviewImg').src = reader.result;
+    document.getElementById('messagePreviewInfo').textContent = file.name;
+    document.getElementById('messagePreviewBox').classList.add('show');
   };
   reader.readAsDataURL(file);
 });
+document.getElementById('msgPreviewRemoveBtn').addEventListener('click', () => { pendingMessageFile = null; document.getElementById('messagePreviewBox').classList.remove('show'); });
 
+document.getElementById('messageForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!currentUser || !currentChatId || isSendingMessage) return;
+  const text = messageInput.value.trim();
+  if (!text && !pendingMessageFile) return;
+
+  // 送信ロックを即座にオン＆入力欄を即時クリア
+  isSendingMessage = true;
+  const fileToSend = pendingMessageFile;
+  const replyToSend = replyingTo ? { ...replyingTo } : null;
+  messageInput.value = '';
+  messageInput.style.height = 'auto';
+  pendingMessageFile = null;
+  document.getElementById('messagePreviewBox').classList.remove('show');
+  clearReply();
+  const sendBtn = document.getElementById('sendBtn');
+  sendBtn.disabled = true;
+
+  try {
+    const now = Date.now(); const msgRef = push(ref(db, `chatMessages/${currentChatId}`));
+    const payload = { authorUid: currentUser.uid, authorName: myProfile.nickname || '名無しさん', authorAvatar: myProfile.avatar || DEFAULT_AVATAR, content: text, createdAt: now, clientMsgId: msgRef.key };
+    if (fileToSend) payload.file = fileToSend;
+    if (replyToSend) { payload.replyTo = { msgKey: replyToSend.msgKey, authorUid: replyToSend.authorUid, authorName: replyToSend.authorName, content: replyToSend.content || '', hasFile: !!replyToSend.hasFile }; }
+    await set(msgRef, payload);
+
+    const chat = chatsCache[currentChatId];
+    const lastText = text || '[画像]';
+    if (chat && chat.members) {
+      const updates = {};
+      Object.keys(chat.members).forEach(uid => {
+        if (!chat.members[uid]) return;
+        updates[`userChats/${uid}/${currentChatId}/lastMessage`] = lastText;
+        updates[`userChats/${uid}/${currentChatId}/lastMessageAt`] = now;
+        updates[`userChats/${uid}/${currentChatId}/lastSenderUid`] = currentUser.uid;
+      });
+      await update(ref(db), updates);
+    }
+    remove(ref(db, `chatTyping/${currentChatId}/${currentUser.uid}`)).catch(()=>{});
+    isCurrentlyTyping = false;
+    await pruneOldMessages(currentChatId);
+    isNearBottom = true; scrollMessagesToBottom();
+  } catch (err) {
+    showBanner('送信に失敗しました: ' + err.message);
+  } finally {
+    sendBtn.disabled = false;
+    isSendingMessage = false;
+  }
+});
+
+/* チャットヘッダーメニュー */
+document.getElementById('chatHeaderMenuBtn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (openChatHeaderMenuEl) { closeAllMenus(); return; }
+  closeAllMenus();
+  const chat = chatsCache[currentChatId]; if (!chat) return;
+  const popup = document.createElement('div'); popup.className = 'chat-header-menu-popup';
+  const items = [];
+  if (chat.type === 'group') {
+    items.push({ label: 'メンバー一覧を見る', icon: iconUsers(16, '#0369a1'), onClick: () => openGroupMembersModal(currentChatId) });
+    items.push({ label: 'メンバーを追加', icon: iconUser(16, '#0369a1'), onClick: () => { addMemberTargetProfile = null; document.getElementById('addMemberEmailInput').value = ''; document.getElementById('addMemberSearchMsg').textContent = ''; document.getElementById('addMemberResultBox').innerHTML = '<span style="font-size:11px;color:#94a3b8;">メールアドレスを入力して検索してください</span>'; document.getElementById('addMemberModal').classList.remove('hidden'); } });
+  }
+  items.push({ label: 'チャットを退出', icon: iconLeave(16, '#dc2626'), danger: true, onClick: async () => {
+    if (!confirm('このチャットから退出しますか？')) return;
+    try {
+      await remove(ref(db, `userChats/${currentUser.uid}/${currentChatId}`));
+      await remove(ref(db, `chatMeta/${currentChatId}/members/${currentUser.uid}`));
+      delete chatsCache[currentChatId];
+      document.getElementById('backToChatListBtn').click();
+      showBanner('チャットから退出しました', false);
+    } catch (err) { showBanner('退出に失敗しました: ' + err.message); }
+  }});
+  items.forEach(it => {
+    const b = document.createElement('button'); if (it.danger) b.className = 'danger';
+    b.innerHTML = `${it.icon}<span>${it.label}</span>`;
+    b.addEventListener('click', () => { closeAllMenus(); it.onClick(); });
+    popup.appendChild(b);
+  });
+  document.body.appendChild(popup); openChatHeaderMenuEl = popup;
+  const r = e.currentTarget.getBoundingClientRect();
+  popup.style.left = Math.max(8, r.right - popup.offsetWidth) + 'px';
+  popup.style.top = (r.bottom + 6) + 'px';
+});
+
+/* メンバー検索・追加・新規チャット */
+async function findUserByEmail(email) {
+  const target = email.trim().toLowerCase();
+  const snap = await get(ref(db, 'chatProfiles'));
+  let found = null;
+  if (snap.exists()) { snap.forEach(child => { const val = child.val(); if (val && val.email && val.email.toLowerCase() === target) found = Object.assign({ uid: child.key }, val); }); }
+  return found;
+}
+document.getElementById('addMemberSearchBtn').addEventListener('click', async () => {
+  const email = document.getElementById('addMemberEmailInput').value.trim();
+  const msg = document.getElementById('addMemberSearchMsg');
+  const box = document.getElementById('addMemberResultBox');
+  if (!email) { msg.style.color = '#dc2626'; msg.textContent = 'メールアドレスを入力してください'; return; }
+  msg.style.color = '#0369a1'; msg.textContent = '検索中...';
+  try {
+    const found = await findUserByEmail(email);
+    if (!found) { msg.style.color = '#dc2626'; msg.textContent = 'ユーザーが見つかりません'; addMemberTargetProfile = null; return; }
+    addMemberTargetProfile = found;
+    msg.style.color = '#16a34a'; msg.textContent = 'ユーザーが見つかりました';
+    box.innerHTML = `<div class="member-chip"><img src="${escapeHtml(found.avatar || DEFAULT_AVATAR)}" alt=""><span>${escapeHtml(found.nickname || found.email)}</span></div>`;
+  } catch (e) { msg.style.color = '#dc2626'; msg.textContent = '検索エラー'; }
+});
+document.getElementById('addMemberCancelBtn').addEventListener('click', () => document.getElementById('addMemberModal').classList.add('hidden'));
+document.getElementById('addMemberConfirmBtn').addEventListener('click', async () => {
+  if (!addMemberTargetProfile || !currentChatId) return;
+  const chat = chatsCache[currentChatId]; if (!chat) return;
+  const newUid = addMemberTargetProfile.uid;
+  const now = Date.now();
+  try {
+    const updates = {};
+    const newMembers = Object.assign({}, chat.members || {}, { [newUid]: true });
+    updates[`chatMeta/${currentChatId}/members/${newUid}`] = true;
+    Object.keys(newMembers).forEach(uid => {
+      updates[`userChats/${uid}/${currentChatId}/id`] = currentChatId;
+      updates[`userChats/${uid}/${currentChatId}/type`] = 'group';
+      updates[`userChats/${uid}/${currentChatId}/name`] = chat.name || 'グループ';
+      updates[`userChats/${uid}/${currentChatId}/members`] = newMembers;
+      updates[`userChats/${uid}/${currentChatId}/lastMessage`] = `${addMemberTargetProfile.nickname || 'メンバー'}が参加しました`;
+      updates[`userChats/${uid}/${currentChatId}/lastMessageAt`] = now;
+      updates[`userChats/${uid}/${currentChatId}/lastSenderUid`] = currentUser.uid;
+    });
+    await update(ref(db), updates);
+    document.getElementById('addMemberModal').classList.add('hidden');
+    showBanner('メンバーを追加しました', false);
+  } catch (e) { showBanner('追加に失敗しました: ' + e.message); }
+});
+
+document.getElementById('newChatBtn').addEventListener('click', () => {
+  pendingMembers = []; document.getElementById('memberEmailInput').value = ''; document.getElementById('groupNameInput').value = '';
+  document.getElementById('memberSearchMsg').textContent = ''; renderPendingMembers();
+  document.getElementById('newChatModal').classList.remove('hidden');
+});
+document.getElementById('newChatCancelBtn').addEventListener('click', () => document.getElementById('newChatModal').classList.add('hidden'));
+function renderPendingMembers() {
+  const box = document.getElementById('selectedMembersBox');
+  if (!pendingMembers.length) { box.innerHTML = '<span style="font-size:11px;color:#94a3b8;">まだ相手が追加されていません</span>'; return; }
+  box.innerHTML = '';
+  pendingMembers.forEach((m, i) => {
+    const chip = document.createElement('span'); chip.className = 'member-chip';
+    chip.innerHTML = `<img src="${escapeHtml(m.avatar || DEFAULT_AVATAR)}" alt=""><span>${escapeHtml(m.nickname || m.email)}</span><span class="remove-x">&times;</span>`;
+    chip.querySelector('.remove-x').addEventListener('click', () => { pendingMembers.splice(i, 1); renderPendingMembers(); });
+    box.appendChild(chip);
+  });
+}
+document.getElementById('addMemberBtn').addEventListener('click', async () => {
+  const email = document.getElementById('memberEmailInput').value.trim().toLowerCase();
+  const msg = document.getElementById('memberSearchMsg');
+  if (!email) { msg.style.color = '#dc2626'; msg.textContent = 'メールアドレスを入力してください'; return; }
+  if (email === currentUser.email.toLowerCase()) { msg.style.color = '#dc2626'; msg.textContent = '自分自身は追加できません'; return; }
+  if (pendingMembers.some(m => m.email.toLowerCase() === email)) { msg.style.color = '#dc2626'; msg.textContent = 'すでに追加されています'; return; }
+  msg.style.color = '#0369a1'; msg.textContent = '検索中...';
+  try {
+    const found = await findUserByEmail(email);
+    if (!found) { msg.style.color = '#dc2626'; msg.textContent = 'ユーザーが見つかりません'; return; }
+    pendingMembers.push(found); renderPendingMembers();
+    document.getElementById('memberEmailInput').value = '';
+    msg.style.color = '#16a34a'; msg.textContent = `${found.nickname || found.email} を追加しました`;
+  } catch (e) { msg.style.color = '#dc2626'; msg.textContent = '検索エラー'; }
+});
+document.getElementById('newChatCreateBtn').addEventListener('click', async () => {
+  if (!pendingMembers.length) { showBanner('相手を1人以上追加してください'); return; }
+  const isGroup = pendingMembers.length > 1;
+  const gName = isGroup ? (document.getElementById('groupNameInput').value.trim() || `グループ (${pendingMembers.length + 1}人)`) : '';
+  const membersObj = { [currentUser.uid]: true };
+  pendingMembers.forEach(m => { membersObj[m.uid] = true; });
+  const chatId = push(ref(db, 'chatMeta')).key;
+  const now = Date.now();
+  const updates = {};
+  updates[`chatMeta/${chatId}`] = { id: chatId, type: isGroup ? 'group' : 'direct', name: gName, members: membersObj, createdAt: now, createdBy: currentUser.uid };
+  Object.keys(membersObj).forEach(uid => {
+    updates[`userChats/${uid}/${chatId}`] = { id: chatId, type: isGroup ? 'group' : 'direct', name: gName, members: membersObj, lastMessage: 'チャットが作成されました', lastMessageAt: now, lastSenderUid: currentUser.uid };
+  });
+  try {
+    await update(ref(db), updates);
+    document.getElementById('newChatModal').classList.add('hidden');
+    chatsCache[chatId] = { id: chatId, type: isGroup ? 'group' : 'direct', name: gName, members: membersObj, lastMessage: 'チャットが作成されました', lastMessageAt: now, lastSenderUid: currentUser.uid };
+    attachChatLatestListener(chatId);
+    syncProfileListenersForChats();
+    syncPresenceListenersForChats();
+    syncStoryListenersForContacts();
+    openChat(chatId);
+  } catch (e) { showBanner('チャット作成に失敗しました: ' + e.message); }
+});
+
+/* プロフィール設定 */
+function renderPresetAvatars() {
+  const row = document.getElementById('presetAvatarRow'); row.innerHTML = '';
+  PRESET_AVATARS.forEach(url => {
+    const img = document.createElement('img'); img.src = url; img.className = 'preset-avatar' + (selectedAvatar === url ? ' selected' : '');
+    img.addEventListener('click', () => { selectedAvatar = url; uploadedAvatarDataUrl = null; document.getElementById('profileAvatarPreview').src = url; renderPresetAvatars(); });
+    row.appendChild(img);
+  });
+}
 document.getElementById('profileBtn').addEventListener('click', () => {
   selectedAvatar = myProfile.avatar || DEFAULT_AVATAR; uploadedAvatarDataUrl = null;
-  document.getElementById('nicknameInput').value = myProfile.nickname || '';
   document.getElementById('profileAvatarPreview').src = selectedAvatar;
+  document.getElementById('nicknameInput').value = myProfile.nickname || '';
   document.getElementById('profileUploadMsg').textContent = '';
-  initPresetAvatars(); document.getElementById('profileModal').classList.remove('hidden');
+  renderPresetAvatars(); document.getElementById('profileModal').classList.remove('hidden');
 });
-document.getElementById('profileCancelBtn').addEventListener('click', () => { document.getElementById('profileModal').classList.add('hidden'); });
+document.getElementById('profileCancelBtn').addEventListener('click', () => document.getElementById('profileModal').classList.add('hidden'));
+document.getElementById('profileAvatarFileInput').addEventListener('change', (e) => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  if (file.size > 1000000) { document.getElementById('profileUploadMsg').textContent = '1MB以下の画像を選択してください'; return; }
+  const reader = new FileReader();
+  reader.onload = () => { uploadedAvatarDataUrl = reader.result; selectedAvatar = reader.result; document.getElementById('profileAvatarPreview').src = reader.result; document.getElementById('profileUploadMsg').textContent = '画像を選択しました（保存で適用）'; };
+  reader.readAsDataURL(file);
+});
 document.getElementById('profileSaveBtn').addEventListener('click', async () => {
-  const nick = document.getElementById('nicknameInput').value.trim();
-  if (!nick) { showBanner('ニックネームを入力してください'); return; }
-  const btn = document.getElementById('profileSaveBtn'); btn.disabled = true;
+  const nick = document.getElementById('nicknameInput').value.trim() || '名無しさん';
+  const av = uploadedAvatarDataUrl || selectedAvatar || DEFAULT_AVATAR;
   try {
-    const finalAvatar = uploadedAvatarDataUrl || selectedAvatar || DEFAULT_AVATAR;
-    myProfile.nickname = nick; myProfile.avatar = finalAvatar; uploadedAvatarDataUrl = null;
-    await update(ref(db, `chatProfiles/${currentUser.uid}`), { nickname: nick, avatar: finalAvatar, email: currentUser.email || '', updatedAt: Date.now() });
-    updateMyProfileUI(); document.getElementById('profileModal').classList.add('hidden'); showBanner('プロフィールを更新しました', false);
+    await update(ref(db, `chatProfiles/${currentUser.uid}`), { nickname: nick, avatar: av, updatedAt: Date.now() });
+    myProfile.nickname = nick; myProfile.avatar = av; updateMyProfileUI();
+    document.getElementById('profileModal').classList.add('hidden');
+    showBanner('プロフィールを保存しました', false);
   } catch (e) { showBanner('保存に失敗しました: ' + e.message); }
-  finally { btn.disabled = false; }
 });
 
-/* ============================================================================
-   ストーリー機能（画像添付＋画像の下に文字表示・投稿・閲覧・削除）
-   ============================================================================ */
-function getSortedUserStories(uid) {
-  const userStories = storiesCache[uid]; if (!userStories) return [];
-  const now = Date.now(); const dayMs = 24 * 60 * 60 * 1000;
-  return Object.entries(userStories).map(([id, s]) => Object.assign({ id, authorUid: uid }, s)).filter(s => (now - (s.createdAt || 0)) < dayMs).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+/* ストーリー */
+function updateStoryComposerPreview() {
+  const preview = document.getElementById('storyUploadPreview');
+  const text = document.getElementById('storyTextInput').value.trim();
+  if (!pendingStoryFile) {
+    preview.style.display = 'none';
+    preview.innerHTML = '';
+    return;
+  }
+  preview.style.display = 'block';
+  preview.innerHTML = `
+    <div class="story-composer-preview-card">
+      <img src="${escapeHtml(pendingStoryFile.dataUrl)}" alt="preview">
+      ${text ? `<div class="story-composer-preview-caption">${escapeHtml(text)}</div>` : `<div style="font-size:11px;color:#94a3b8;">（下のテキストを入力するとここに表示されます）</div>`}
+    </div>
+  `;
 }
 
-function isUserAllStoriesSeen(uid) {
-  const list = getSortedUserStories(uid); if (!list.length) return true;
-  return list.every(s => mySeenStories[`${uid}_${s.id}`]);
-}
+document.getElementById('storyTextInput').addEventListener('input', () => {
+  if (pendingStoryFile) updateStoryComposerPreview();
+});
 
 function renderStories() {
   const strip = document.getElementById('storiesStrip');
   const addBtn = document.getElementById('storyAddBtn');
-  strip.innerHTML = '';
-  if (addBtn) strip.appendChild(addBtn);
+  strip.innerHTML = ''; strip.appendChild(addBtn);
+  const now = Date.now(); const DAY = 24 * 60 * 60 * 1000;
+  const uids = Object.keys(storiesCache || {}).filter(uid => canViewUserStories(uid));
+  uids.sort((a, b) => (a === currentUser.uid ? -1 : b === currentUser.uid ? 1 : 0));
 
-  if (!currentUser) return;
-  const myStories = getSortedUserStories(currentUser.uid);
-  if (myStories.length > 0) {
-    const myBubble = document.createElement('div');
-    myBubble.className = 'story-bubble';
-    myBubble.innerHTML = `<div class="story-ring mine"><img src="${escapeHtml(myProfile.avatar || DEFAULT_AVATAR)}" alt=""></div><span class="story-name">あなたの投稿</span>`;
-    myBubble.addEventListener('click', () => openStoryViewer(currentUser.uid, false));
-    strip.appendChild(myBubble);
-  }
-
-  const partners = Array.from(getChatPartnerUids());
-  const otherUidsWithStories = partners.filter(uid => uid !== currentUser.uid && getSortedUserStories(uid).length > 0);
-  otherUidsWithStories.sort((a, b) => {
-    const aSeen = isUserAllStoriesSeen(a) ? 1 : 0;
-    const bSeen = isUserAllStoriesSeen(b) ? 1 : 0;
-    if (aSeen !== bSeen) return aSeen - bSeen;
-    const aLast = getSortedUserStories(a).slice(-1)[0]?.createdAt || 0;
-    const bLast = getSortedUserStories(b).slice(-1)[0]?.createdAt || 0;
-    return bLast - aLast;
-  });
-
-  otherUidsWithStories.forEach(uid => {
+  uids.forEach(uid => {
+    const userStories = storiesCache[uid]; if (!userStories) return;
+    const valid = Object.entries(userStories).map(([id, s]) => Object.assign({ id }, s)).filter(s => s && (now - (s.createdAt || 0)) < DAY);
+    if (!valid.length) return;
     const p = getProfileForUid(uid);
-    const seen = isUserAllStoriesSeen(uid);
-    const bubble = document.createElement('div');
-    bubble.className = 'story-bubble';
-    bubble.innerHTML = `<div class="story-ring ${seen ? 'seen' : ''}"><img src="${escapeHtml(p.avatar || DEFAULT_AVATAR)}" alt=""></div><span class="story-name">${escapeHtml(p.nickname || '名無しさん')}</span>`;
-    bubble.addEventListener('click', () => openStoryViewer(uid, false));
+    const allSeen = valid.every(s => mySeenStories[s.id]);
+    const bubble = document.createElement('div'); bubble.className = 'story-bubble';
+    bubble.innerHTML = `<div class="story-ring ${uid === currentUser.uid ? 'mine' : (allSeen ? 'seen' : '')}"><img src="${escapeHtml(p.avatar)}" alt=""></div><span class="story-name">${uid === currentUser.uid ? 'あなた' : escapeHtml(p.nickname)}</span>`;
+    bubble.addEventListener('click', () => openStoryViewer(uid, valid.sort((a,b)=>(a.createdAt||0)-(b.createdAt||0)), false));
     strip.appendChild(bubble);
   });
-
-  if (myStories.length === 0 && otherUidsWithStories.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'stories-empty';
-    empty.textContent = '連絡先のストーリーはまだありません。左の「＋」から投稿してみましょう。';
-    strip.appendChild(empty);
-  }
 }
-
-/* ストーリー投稿モーダル内のライブプレビュー更新（画像の下に文字を表示） */
-function updateStoryComposerPreview() {
-  const previewBox = document.getElementById('storyUploadPreview');
-  const captionText = (document.getElementById('storyTextInput').value || '').trim();
-  const hasImg = !!(pendingStoryFile && pendingStoryFile.dataUrl);
-
-  if (!hasImg && !captionText) {
-    previewBox.style.display = 'none';
-    previewBox.innerHTML = '';
-    return;
-  }
-
-  previewBox.style.display = 'block';
-  let html = '<div class="story-composer-preview-card">';
-  if (hasImg) {
-    html += `<img src="${escapeHtml(pendingStoryFile.dataUrl)}" alt="preview">`;
-  }
-  if (captionText) {
-    html += `<div class="story-composer-preview-caption">${escapeHtml(captionText)}</div>`;
-  }
-  html += '</div>';
-  previewBox.innerHTML = html;
-}
-
-document.getElementById('storyTextInput').addEventListener('input', updateStoryComposerPreview);
 
 document.getElementById('storyAddBtn').addEventListener('click', () => {
   pendingStoryFile = null; pendingStoryAudio = null; pendingStoryVideo = null;
-  document.getElementById('storyTextInput').value = '';
   document.getElementById('storyFileInput').value = '';
   document.getElementById('storyAudioInput').value = '';
   document.getElementById('storyVideoInput').value = '';
+  document.getElementById('storyTextInput').value = '';
   document.getElementById('storyUploadPreview').style.display = 'none';
   document.getElementById('storyUploadPreview').innerHTML = '';
   document.getElementById('storyAudioPreview').style.display = 'none';
-  document.getElementById('storyAudioPreview').innerHTML = '';
   document.getElementById('storyVideoPreview').style.display = 'none';
-  document.getElementById('storyVideoPreview').innerHTML = '';
-  document.getElementById('storyUploadInfo').textContent = '';
   document.getElementById('storyPostMsg').textContent = '';
   document.getElementById('storyPostModal').classList.remove('hidden');
 });
-document.getElementById('storyPostCancelBtn').addEventListener('click', () => { document.getElementById('storyPostModal').classList.add('hidden'); });
-
+document.getElementById('storyPostCancelBtn').addEventListener('click', () => document.getElementById('storyPostModal').classList.add('hidden'));
 document.getElementById('storyFileInput').addEventListener('change', (e) => {
-  const file = e.target.files[0]; if (!file) return;
-  if (file.size > 1200000) { showBanner('画像が大きすぎます（1.2MB以下にしてください）'); e.target.value = ''; return; }
-  const reader = new FileReader();
-  reader.onload = () => {
-    pendingStoryFile = { name: file.name, type: file.type, dataUrl: reader.result };
+  const f = e.target.files[0]; if (!f) return;
+  if (f.size > 1200000) { showBanner('画像は1.2MB以下にしてください'); e.target.value = ''; return; }
+  const r = new FileReader(); r.onload = () => {
+    pendingStoryFile = { dataUrl: r.result };
     updateStoryComposerPreview();
   };
-  reader.readAsDataURL(file);
+  r.readAsDataURL(f);
 });
-
 document.getElementById('storyAudioInput').addEventListener('change', (e) => {
-  const file = e.target.files[0]; if (!file) return;
-  if (file.size > 1100000) { showBanner('音声ファイルが大きすぎます（1.1MB以下にしてください）'); e.target.value = ''; return; }
-  const reader = new FileReader();
-  reader.onload = () => {
-    pendingStoryAudio = { name: file.name, type: file.type || 'audio/mpeg', dataUrl: reader.result };
-    const ap = document.getElementById('storyAudioPreview');
-    ap.style.display = 'block';
-    ap.innerHTML = `<span style="font-size:11px;color:#16a34a;font-weight:700;">🎵 音声を添付: ${escapeHtml(file.name)}</span>`;
-  };
-  reader.readAsDataURL(file);
+  const f = e.target.files[0]; if (!f) return;
+  if (f.size > 1200000) { showBanner('音声は1.2MB以下にしてください'); e.target.value = ''; return; }
+  const r = new FileReader(); r.onload = () => { pendingStoryAudio = { dataUrl: r.result }; document.getElementById('storyAudioPreview').style.display = 'block'; document.getElementById('storyAudioPreview').innerHTML = `<audio src="${r.result}" controls style="width:100%;"></audio>`; };
+  r.readAsDataURL(f);
 });
-
 document.getElementById('storyVideoInput').addEventListener('change', (e) => {
-  const file = e.target.files[0]; if (!file) return;
-  if (file.size > 1200000) { showBanner('動画ファイルが大きすぎます（1.2MB以下にしてください）'); e.target.value = ''; return; }
-  const reader = new FileReader();
-  reader.onload = () => {
-    pendingStoryVideo = { name: file.name, type: file.type || 'video/mp4', dataUrl: reader.result };
-    const vp = document.getElementById('storyVideoPreview');
-    vp.style.display = 'block';
-    vp.innerHTML = `<video src="${escapeHtml(reader.result)}" controls style="max-height:140px;max-width:100%;border-radius:8px;"></video>`;
-  };
-  reader.readAsDataURL(file);
+  const f = e.target.files[0]; if (!f) return;
+  if (f.size > 1200000) { showBanner('動画は1.2MB以下にしてください'); e.target.value = ''; return; }
+  const r = new FileReader(); r.onload = () => { pendingStoryVideo = { dataUrl: r.result }; document.getElementById('storyVideoPreview').style.display = 'block'; document.getElementById('storyVideoPreview').innerHTML = `<video src="${r.result}" controls style="max-height:140px;border-radius:8px;margin:0 auto;"></video>`; };
+  r.readAsDataURL(f);
 });
-
 document.getElementById('storyPostBtn').addEventListener('click', async () => {
-  if (!currentUser) return;
   const text = document.getElementById('storyTextInput').value.trim();
   const msg = document.getElementById('storyPostMsg');
-  if (!text && !pendingStoryFile && !pendingStoryAudio && !pendingStoryVideo) {
-    msg.style.color = '#dc2626'; msg.textContent = '画像または文字を入力してください'; return;
-  }
-  const btn = document.getElementById('storyPostBtn'); btn.disabled = true;
-  msg.style.color = '#0369a1'; msg.textContent = '投稿中...';
+  if (!text && !pendingStoryFile && !pendingStoryAudio && !pendingStoryVideo) { msg.style.color = '#dc2626'; msg.textContent = '画像・文字・音声・動画のいずれかを入力してください'; return; }
+  const btn = document.getElementById('storyPostBtn'); btn.disabled = true; msg.style.color = '#0369a1'; msg.textContent = '投稿中...';
   try {
-    const now = Date.now();
     const sRef = push(ref(db, `stories/${currentUser.uid}`));
-    const payload = {
-      type: pendingStoryVideo ? 'video' : (pendingStoryFile ? 'image' : (pendingStoryAudio ? 'audio' : 'text')),
-      content: text,
-      authorUid: currentUser.uid,
-      authorEmail: currentUser.email || '',
-      authorName: myProfile.nickname || currentUser.displayName || '名無しさん',
-      authorAvatar: myProfile.avatar || DEFAULT_AVATAR,
-      createdAt: now
-    };
+    const now = Date.now();
+    const payload = { authorUid: currentUser.uid, authorEmail: currentUser.email || '', authorName: myProfile.nickname || '名無しさん', authorAvatar: myProfile.avatar || DEFAULT_AVATAR, content: text, createdAt: now, type: pendingStoryVideo ? 'video' : (pendingStoryFile ? 'image' : (pendingStoryAudio ? 'audio' : 'text')) };
     if (pendingStoryFile) payload.imageDataUrl = pendingStoryFile.dataUrl;
     if (pendingStoryAudio) payload.audioDataUrl = pendingStoryAudio.dataUrl;
     if (pendingStoryVideo) payload.videoDataUrl = pendingStoryVideo.dataUrl;
-
     await set(sRef, payload);
-    try { await set(ref(db, `storyArchive/${currentUser.uid}/${sRef.key}`), payload); } catch (e) {}
-
+    await set(ref(db, `storyArchive/${currentUser.uid}/${sRef.key}`), payload);
     document.getElementById('storyPostModal').classList.add('hidden');
-    showBanner('ストーリーを投稿しました', false);
-  } catch (e) {
-    msg.style.color = '#dc2626'; msg.textContent = '投稿に失敗しました: ' + e.message;
-  } finally {
-    btn.disabled = false;
-  }
+    showBanner('ストーリーを投稿しました！', false);
+  } catch (e) { msg.style.color = '#dc2626'; msg.textContent = '投稿に失敗しました: ' + e.message; }
+  finally { btn.disabled = false; }
 });
 
-/* ストーリービューア（画像の上に文字が被らず、必ず画像の下に表示される構成） */
-function stopStoryAudioAndVideo() {
-  if (currentStoryAudioEl) { try { currentStoryAudioEl.pause(); currentStoryAudioEl.currentTime = 0; } catch(e) {} currentStoryAudioEl = null; }
-  if (currentStoryVideoEl) { try { currentStoryVideoEl.pause(); } catch(e) {} currentStoryVideoEl = null; }
+function stopStoryMedia() {
   if (storyProgressRAF) { cancelAnimationFrame(storyProgressRAF); storyProgressRAF = null; }
+  if (currentStoryAudioEl) { try { currentStoryAudioEl.pause(); currentStoryAudioEl.src = ''; } catch(e) {} currentStoryAudioEl = null; }
+  if (currentStoryVideoEl) { try { currentStoryVideoEl.pause(); currentStoryVideoEl.src = ''; } catch(e) {} currentStoryVideoEl = null; }
 }
-
-function canDeleteCurrentStory(story) {
-  if (!currentUser || !story) return false;
-  if (story.authorUid === currentUser.uid) return true;
-  if (isAdmin(currentUser.email)) return true;
-  return false;
+function closeStoryViewer() {
+  stopStoryMedia();
+  if (unsubs.storyLikes) { try { unsubs.storyLikes(); } catch(e) {} unsubs.storyLikes = null; }
+  if (unsubs.storyViews) { try { unsubs.storyViews(); } catch(e) {} unsubs.storyViews = null; }
+  document.getElementById('storyViewer').classList.remove('show');
 }
+document.getElementById('storyCloseBtn').addEventListener('click', closeStoryViewer);
 
-function updateStoryDeleteBtnVisibility(story) {
-  const delBtn = document.getElementById('storyDeleteBtn');
-  if (!delBtn) return;
-  delBtn.style.display = canDeleteCurrentStory(story) ? 'flex' : 'none';
-}
-
-document.getElementById('storyDeleteBtn').addEventListener('click', async (e) => {
-  e.stopPropagation();
-  if (!currentUser || !currentStoryList || !currentStoryList.length) return;
-  const story = currentStoryList[currentStoryIndex];
-  if (!story || !canDeleteCurrentStory(story)) return;
-  try {
-    if (currentStoryIsArchive) {
-      await remove(ref(db, `storyArchive/${story.authorUid}/${story.id}`));
-      delete myArchivedStories[story.id];
-      currentStoryList.splice(currentStoryIndex, 1);
-      renderArchiveList();
-      if (!currentStoryList.length) { closeStoryViewer(); showBanner('アーカイブを削除しました', false); return; }
-      if (currentStoryIndex >= currentStoryList.length) currentStoryIndex = currentStoryList.length - 1;
-      showStoryAtIndex(currentStoryIndex);
-    } else {
-      await remove(ref(db, `stories/${story.authorUid}/${story.id}`));
-      if (storiesCache[story.authorUid]) delete storiesCache[story.authorUid][story.id];
-      currentStoryList.splice(currentStoryIndex, 1);
-      renderStories();
-      if (!currentStoryList.length) { closeStoryViewer(); showBanner('ストーリーを削除しました', false); return; }
-      if (currentStoryIndex >= currentStoryList.length) currentStoryIndex = currentStoryList.length - 1;
-      showStoryAtIndex(currentStoryIndex);
-    }
-  } catch (err) {
-    showBanner('削除に失敗しました: ' + err.message);
-  }
-});
-
-function openStoryViewer(uid, isArchive = false) {
-  if (!isArchive && !canViewUserStories(uid)) {
-    showBanner('連絡先が繋がっている人のストーリーのみ閲覧できます');
-    return;
-  }
-  currentStoryUserId = uid; currentStoryIsArchive = isArchive;
-  if (isArchive) {
-    currentStoryList = Object.entries(myArchivedStories || {}).map(([id, s]) => Object.assign({ id, authorUid: uid }, s)).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  } else {
-    currentStoryList = getSortedUserStories(uid);
-  }
-  if (!currentStoryList.length) return;
-  currentStoryIndex = 0;
+function openStoryViewer(uid, list, isArchive = false) {
+  if (!list || !list.length) return;
+  if (!isArchive && !canViewUserStories(uid)) { showBanner('このユーザーのストーリーは閲覧できません'); return; }
+  currentStoryUserId = uid; currentStoryList = list; currentStoryIndex = 0; currentStoryIsArchive = isArchive;
   document.getElementById('storyViewer').classList.add('show');
-  showStoryAtIndex(0);
+  showCurrentStory();
 }
 
-function showStoryAtIndex(idx) {
-  stopStoryAudioAndVideo();
-  if (idx < 0 || idx >= currentStoryList.length) { closeStoryViewer(); return; }
-  currentStoryIndex = idx;
-  const story = currentStoryList[idx];
-  updateStoryDeleteBtnVisibility(story);
+function showCurrentStory() {
+  stopStoryMedia();
+  if (unsubs.storyLikes) { try { unsubs.storyLikes(); } catch(e) {} unsubs.storyLikes = null; }
+  if (unsubs.storyViews) { try { unsubs.storyViews(); } catch(e) {} unsubs.storyViews = null; }
 
-  if (!currentStoryIsArchive && currentUser) {
-    mySeenStories[`${story.authorUid}_${story.id}`] = true;
-    saveJson(SEEN_STORIES_KEY, mySeenStories);
-    renderStories();
-  }
+  if (currentStoryIndex < 0) currentStoryIndex = 0;
+  if (currentStoryIndex >= currentStoryList.length) { closeStoryViewer(); return; }
+  const s = currentStoryList[currentStoryIndex];
+  const p = getProfileForUid(currentStoryUserId);
+  document.getElementById('storyHeaderAvatar').src = p.avatar;
+  document.getElementById('storyHeaderName').textContent = p.nickname;
+  document.getElementById('storyHeaderTime').textContent = formatTime(s.createdAt);
 
-  const p = getProfileForUid(story.authorUid);
-  document.getElementById('storyHeaderAvatar').src = p.avatar || story.authorAvatar || DEFAULT_AVATAR;
-  document.getElementById('storyHeaderName').textContent = p.nickname || story.authorName || '名無しさん';
-  document.getElementById('storyHeaderTime').textContent = formatTime(story.createdAt);
+  const canDelete = currentStoryUserId === currentUser.uid || isAdmin(currentUser.email);
+  document.getElementById('storyDeleteBtn').style.display = canDelete ? 'flex' : 'none';
 
-  const progBar = document.getElementById('storyProgressBar');
-  progBar.innerHTML = '';
-  currentStoryList.forEach((_, i) => {
+  const bar = document.getElementById('storyProgressBar'); bar.innerHTML = '';
+  currentStoryList.forEach((_, idx) => {
     const seg = document.createElement('div'); seg.className = 'story-segment';
-    const fill = document.createElement('div');
-    if (i < idx) fill.style.width = '100%';
-    seg.appendChild(fill); progBar.appendChild(seg);
+    const fill = document.createElement('div'); if (idx < currentStoryIndex) fill.style.width = '100%';
+    seg.appendChild(fill); bar.appendChild(seg);
   });
 
-  const stage = document.getElementById('storyStageContent');
-  stage.innerHTML = '';
-  const captionText = (story.content || '').trim();
+  const stage = document.getElementById('storyStageContent'); stage.innerHTML = '';
+  storyDuration = 6000;
 
-  if (story.videoDataUrl) {
+  if (s.videoDataUrl) {
     const wrap = document.createElement('div');
     wrap.className = 'story-media-and-caption';
     const frame = document.createElement('div');
     frame.className = 'story-media-frame';
-    const vid = document.createElement('video');
-    vid.src = story.videoDataUrl;
-    vid.autoplay = true;
-    vid.playsInline = true;
-    currentStoryVideoEl = vid;
-    frame.appendChild(vid);
+    const v = document.createElement('video');
+    v.src = s.videoDataUrl; v.autoplay = true; v.playsInline = true; v.controls = false;
+    v.onloadedmetadata = () => { if (v.duration && isFinite(v.duration)) storyDuration = Math.min(60000, v.duration * 1000); };
+    frame.appendChild(v);
     wrap.appendChild(frame);
-    if (captionText) {
+    if (s.content) {
       const cap = document.createElement('div');
       cap.className = 'story-below-caption';
-      cap.textContent = captionText;
+      cap.textContent = s.content;
       wrap.appendChild(cap);
     }
     stage.appendChild(wrap);
-  } else if (story.imageDataUrl) {
+    currentStoryVideoEl = v;
+    v.play().catch(()=>{});
+  } else if (s.imageDataUrl) {
     const wrap = document.createElement('div');
     wrap.className = 'story-media-and-caption';
     const frame = document.createElement('div');
     frame.className = 'story-media-frame';
     const img = document.createElement('img');
-    img.src = story.imageDataUrl;
-    img.alt = '';
+    img.src = s.imageDataUrl;
     frame.appendChild(img);
     wrap.appendChild(frame);
-
-    // 添付画像の下に文字を必ず表示
-    if (captionText) {
+    if (s.content) {
       const cap = document.createElement('div');
       cap.className = 'story-below-caption';
-      cap.textContent = captionText;
+      cap.textContent = s.content;
       wrap.appendChild(cap);
     }
     stage.appendChild(wrap);
-
-    if (story.audioDataUrl) {
-      const aud = new Audio(story.audioDataUrl);
-      aud.autoplay = true;
-      currentStoryAudioEl = aud;
-      aud.play().catch(() => {});
+    if (s.audioDataUrl) {
+      const a = document.createElement('audio'); a.src = s.audioDataUrl; a.autoplay = true; stage.appendChild(a);
+      currentStoryAudioEl = a; a.play().catch(()=>{});
     }
-  } else if (story.audioDataUrl) {
-    const wrap = document.createElement('div');
-    wrap.className = 'story-audio-wrap';
-    wrap.innerHTML = `<div class="story-audio-label">${escapeHtml(captionText || '🎵 音声ストーリー')}</div>`;
-    const aud = new Audio(story.audioDataUrl);
-    aud.autoplay = true;
-    currentStoryAudioEl = aud;
-    aud.play().catch(() => {});
-    stage.appendChild(wrap);
+  } else if (s.audioDataUrl) {
+    const wrap = document.createElement('div'); wrap.className = 'story-audio-wrap';
+    wrap.innerHTML = `<div class="story-audio-label">${escapeHtml(s.content || '🎵 ボイスストーリー')}</div>`;
+    const a = document.createElement('audio'); a.src = s.audioDataUrl; a.autoplay = true; wrap.appendChild(a);
+    stage.appendChild(wrap); currentStoryAudioEl = a; a.play().catch(()=>{});
   } else {
-    const tDiv = document.createElement('div');
-    tDiv.className = 'story-text-content';
-    tDiv.style.background = 'linear-gradient(135deg, #0284c7, #16a34a)';
-    tDiv.textContent = captionText;
-    stage.appendChild(tDiv);
+    const div = document.createElement('div'); div.className = 'story-text-content';
+    div.style.background = 'linear-gradient(135deg, #0284c7, #dc2626)'; div.textContent = s.content || '';
+    stage.appendChild(div);
   }
 
-  const statsOverlay = document.getElementById('storyStatsOverlay');
-  if (currentUser && story.authorUid === currentUser.uid && !currentStoryIsArchive) {
-    statsOverlay.style.display = 'flex';
-    listenStoryStats(story.authorUid, story.id);
-  } else {
-    statsOverlay.style.display = 'none';
-  }
+  mySeenStories[s.id] = true; saveJson(SEEN_STORIES_KEY, mySeenStories); renderStories();
+  if (!currentStoryIsArchive) set(ref(db, `storyViews/${s.id}/${currentUser.uid}`), Date.now()).catch(()=>{});
 
-  updateStoryLikeUI(story.id);
+  currentStoryLikes = {};
+  unsubs.storyLikes = onValue(ref(db, `storyLikes/${s.id}`), (snap) => {
+    currentStoryLikes = snap.val() || {};
+    const liked = !!currentStoryLikes[currentUser.uid];
+    const btn = document.getElementById('storyLikeBtn'); btn.classList.toggle('liked', liked);
+    btn.innerHTML = iconHeart(24, liked ? '#dc2626' : '#fff', liked);
+    const cnt = Object.keys(currentStoryLikes).length;
+    document.getElementById('storyLikeCount').textContent = `❤️ ${cnt}`;
+    document.getElementById('storyStatsOverlay').style.display = (currentStoryUserId === currentUser.uid || cnt > 0) ? 'flex' : 'none';
+  });
+  unsubs.storyViews = onValue(ref(db, `storyViews/${s.id}`), (snap) => {
+    const views = snap.val() || {};
+    document.getElementById('storyViewCount').textContent = `👁 ${Object.keys(views).length}`;
+  });
+
   storyStartTime = performance.now();
-  storyDuration = 6000;
-  const activeFill = progBar.children[idx]?.querySelector('div');
+  const activeFill = bar.children[currentStoryIndex]?.firstElementChild;
   const tick = (now) => {
-    if (!document.getElementById('storyViewer').classList.contains('show')) return;
-    const elapsed = now - storyStartTime;
-    const pct = Math.min(100, (elapsed / storyDuration) * 100);
+    const pct = Math.min(100, ((now - storyStartTime) / storyDuration) * 100);
     if (activeFill) activeFill.style.width = pct + '%';
-    if (elapsed >= storyDuration) { showStoryAtIndex(idx + 1); }
-    else { storyProgressRAF = requestAnimationFrame(tick); }
+    if (pct >= 100) { currentStoryIndex++; showCurrentStory(); }
+    else storyProgressRAF = requestAnimationFrame(tick);
   };
   storyProgressRAF = requestAnimationFrame(tick);
 }
 
-function listenStoryStats(authorUid, storyId) {
-  if (unsubs.storyLikes) { try { unsubs.storyLikes(); } catch(e) {} }
-  if (unsubs.storyViews) { try { unsubs.storyViews(); } catch(e) {} }
-  if (currentUser && authorUid !== currentUser.uid) set(ref(db, `storyViews/${storyId}/${currentUser.uid}`), Date.now()).catch(()=>{});
-  unsubs.storyViews = onValue(ref(db, `storyViews/${storyId}`), (snap) => {
-    const vCount = snap.exists() ? Object.keys(snap.val()).length : 0;
-    document.getElementById('storyViewCount').textContent = `👁 ${vCount}`;
-  }, () => {});
-  unsubs.storyLikes = onValue(ref(db, `storyLikes/${storyId}`), (snap) => {
-    currentStoryLikes = snap.exists() ? snap.val() : {};
-    const lCount = Object.keys(currentStoryLikes).length;
-    document.getElementById('storyLikeCount').textContent = `❤️ ${lCount}`;
-    updateStoryLikeUI(storyId);
-  }, () => {});
-}
-
-function updateStoryLikeUI(storyId) {
-  const btn = document.getElementById('storyLikeBtn');
-  const path = document.getElementById('storyLikePath');
-  const liked = !!(currentUser && currentStoryLikes && currentStoryLikes[currentUser.uid]);
-  btn.classList.toggle('liked', liked);
-  path.setAttribute('fill', liked ? '#dc2626' : 'none');
-  path.setAttribute('stroke', liked ? '#dc2626' : '#ffffff');
-}
-
-document.getElementById('storyLikeBtn').addEventListener('click', async (e) => {
-  e.stopPropagation(); if (!currentUser || !currentStoryList[currentStoryIndex]) return;
-  const story = currentStoryList[currentStoryIndex];
-  const likeRef = ref(db, `storyLikes/${story.id}/${currentUser.uid}`);
-  const liked = !!(currentStoryLikes && currentStoryLikes[currentUser.uid]);
+document.getElementById('storyDeleteBtn').addEventListener('click', async (e) => {
+  e.stopPropagation();
+  const s = currentStoryList[currentStoryIndex];
+  if (!s) return;
+  if (!confirm('このストーリーを削除しますか？')) return;
   try {
-    if (liked) { await remove(likeRef); delete currentStoryLikes[currentUser.uid]; }
-    else { await set(likeRef, Date.now()); currentStoryLikes[currentUser.uid] = Date.now(); const heart = document.createElement('div'); heart.className = 'heart-float'; heart.innerHTML = iconHeart(40, '#dc2626', true); heart.style.left = e.clientX + 'px'; heart.style.top = e.clientY + 'px'; document.body.appendChild(heart); setTimeout(() => { if (heart.parentNode) heart.parentNode.removeChild(heart); }, 900); }
-    updateStoryLikeUI(story.id);
-  } catch (err) {}
-});
-
-document.getElementById('storyReplyInput').addEventListener('keydown', async (e) => {
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault(); const text = e.target.value.trim(); if (!text || !currentUser || !currentStoryList[currentStoryIndex]) return;
-    const story = currentStoryList[currentStoryIndex]; e.target.value = '';
-    try {
-      const targetUid = story.authorUid;
-      if (targetUid === currentUser.uid) { showBanner('自分のストーリーには返信できません'); return; }
-      let chat = Object.values(chatsCache).find(c => c.type !== 'group' && c.members && c.members[currentUser.uid] && c.members[targetUid] && Object.keys(c.members).length === 2);
-      let chatId; const now = Date.now();
-      if (chat) chatId = chat.id;
-      else {
-        const newRef = push(ref(db, 'chatMeta')); chatId = newRef.key; const membersMap = { [currentUser.uid]: true, [targetUid]: true };
-        await set(newRef, { id: chatId, type: 'direct', name: '', members: membersMap, createdBy: currentUser.uid, createdAt: now, lastMessage: text, lastMessageAt: now, lastSenderUid: currentUser.uid });
-        await update(ref(db), { [`userChats/${currentUser.uid}/${chatId}`]: { id: chatId, type: 'direct', name: '', members: membersMap, lastMessage: text, lastMessageAt: now, lastSenderUid: currentUser.uid }, [`userChats/${targetUid}/${chatId}`]: { id: chatId, type: 'direct', name: '', members: membersMap, lastMessage: text, lastMessageAt: now, lastSenderUid: currentUser.uid } });
-      }
-      const msgRef = push(ref(db, `chatMessages/${chatId}`));
-      await set(msgRef, { authorUid: currentUser.uid, authorName: myProfile.nickname || '名無しさん', authorAvatar: myProfile.avatar || DEFAULT_AVATAR, content: text, createdAt: now, storyReply: { storyId: story.id, storyContent: story.content || '', storyImage: story.imageDataUrl || '' } });
-      await update(ref(db), { [`userChats/${currentUser.uid}/${chatId}/lastMessage`]: text, [`userChats/${currentUser.uid}/${chatId}/lastMessageAt`]: now, [`userChats/${currentUser.uid}/${chatId}/lastSenderUid`]: currentUser.uid, [`userChats/${targetUid}/${chatId}/lastMessage`]: text, [`userChats/${targetUid}/${chatId}/lastMessageAt`]: now, [`userChats/${targetUid}/${chatId}/lastSenderUid`]: currentUser.uid });
-      await pruneOldMessages(chatId);
-      closeStoryViewer(); openChat(chatId); showBanner('ストーリーに返信しました', false);
-    } catch (err) { showBanner('返信の送信に失敗しました'); }
+    if (currentStoryIsArchive) {
+      await remove(ref(db, `storyArchive/${currentStoryUserId}/${s.id}`));
+    } else {
+      await remove(ref(db, `stories/${currentStoryUserId}/${s.id}`));
+    }
+    currentStoryList.splice(currentStoryIndex, 1);
+    showBanner('ストーリーを削除しました', false);
+    if (currentStoryList.length === 0) closeStoryViewer();
+    else showCurrentStory();
+  } catch (err) {
+    showBanner('削除に失敗しました: ' + err.message);
   }
 });
 
-document.getElementById('storyNavLeft').addEventListener('click', (e) => { e.stopPropagation(); showStoryAtIndex(currentStoryIndex - 1); });
-document.getElementById('storyNavRight').addEventListener('click', (e) => { e.stopPropagation(); showStoryAtIndex(currentStoryIndex + 1); });
-function closeStoryViewer() {
-  stopStoryAudioAndVideo();
-  document.getElementById('storyDeleteBtn').style.display = 'none';
-  document.getElementById('storyViewer').classList.remove('show');
-  if (unsubs.storyLikes) { try { unsubs.storyLikes(); } catch(e) {} unsubs.storyLikes = null; }
-  if (unsubs.storyViews) { try { unsubs.storyViews(); } catch(e) {} unsubs.storyViews = null; }
-}
-document.getElementById('storyCloseBtn').addEventListener('click', closeStoryViewer);
-
-function renderArchiveList() {
-  const list = document.getElementById('archiveList'); const entries = Object.entries(myArchivedStories || {}).sort((a, b) => (b[1].createdAt || 0) - (a[1].createdAt || 0));
-  if (!entries.length) { list.innerHTML = '<div style="text-align:center;color:#9ca3af;padding:24px;font-size:12px;">アーカイブされたストーリーはありません</div>'; return; }
-  list.innerHTML = '';
-  entries.forEach(([id, s]) => {
-    const row = document.createElement('div');
-    row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px;border:1px solid #e5e7eb;border-radius:10px;margin-bottom:8px;background:#f9fafb;';
-    const thumb = s.imageDataUrl ? `<img src="${escapeHtml(s.imageDataUrl)}" style="width:48px;height:48px;border-radius:6px;object-fit:cover;flex-shrink:0;" alt="">` : `<div style="width:48px;height:48px;border-radius:6px;background:linear-gradient(135deg,#0284c7,#16a34a);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:16px;flex-shrink:0;">T</div>`;
-    const delBtn = document.createElement('button');
-    delBtn.className = 'icon-btn'; delBtn.style.cssText = 'color:#dc2626;border-color:#fecaca;background:#fef2f2;padding:6px 8px;';
-    delBtn.innerHTML = iconTrashDanger(16, '#dc2626');
-    delBtn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      try { await remove(ref(db, `storyArchive/${currentUser.uid}/${id}`)); delete myArchivedStories[id]; renderArchiveList(); showBanner('アーカイブを削除しました', false); }
-      catch (err) { showBanner('削除に失敗しました: ' + err.message); }
+document.getElementById('storyNavLeft').addEventListener('click', () => { currentStoryIndex--; showCurrentStory(); });
+document.getElementById('storyNavRight').addEventListener('click', () => { currentStoryIndex++; showCurrentStory(); });
+document.getElementById('storyLikeBtn').addEventListener('click', async () => {
+  const s = currentStoryList[currentStoryIndex]; if (!s || !currentUser) return;
+  try {
+    if (currentStoryLikes[currentUser.uid]) {
+      await remove(ref(db, `storyLikes/${s.id}/${currentUser.uid}`));
+    } else {
+      await set(ref(db, `storyLikes/${s.id}/${currentUser.uid}`), Date.now());
+      const h = document.createElement('div'); h.className = 'heart-float'; h.innerHTML = iconHeart(36, '#dc2626', true);
+      h.style.left = '50%'; h.style.bottom = '120px'; document.body.appendChild(h); setTimeout(() => h.remove(), 900);
+    }
+  } catch (e) {
+    showBanner('いいねに失敗しました: ' + e.message);
+  }
+});
+document.getElementById('storyReplyInput').addEventListener('keydown', async (e) => {
+  if (e.key !== 'Enter' || e.isComposing) return;
+  e.preventDefault();
+  const text = e.target.value.trim(); const s = currentStoryList[currentStoryIndex];
+  if (!text || !s || !currentUser) return;
+  if (currentStoryUserId === currentUser.uid) { showBanner('自分のストーリーには返信できません'); return; }
+  e.target.value = '';
+  try {
+    let targetChatId = null;
+    Object.values(chatsCache || {}).forEach(c => { if (c.type === 'direct' && c.members && c.members[currentStoryUserId] && c.members[currentUser.uid]) targetChatId = c.id; });
+    if (!targetChatId) {
+      targetChatId = push(ref(db, 'chatMeta')).key;
+      const now = Date.now(); const membersObj = { [currentUser.uid]: true, [currentStoryUserId]: true };
+      const updates = {};
+      updates[`chatMeta/${targetChatId}`] = { id: targetChatId, type: 'direct', members: membersObj, createdAt: now, createdBy: currentUser.uid };
+      updates[`userChats/${currentUser.uid}/${targetChatId}`] = { id: targetChatId, type: 'direct', members: membersObj, lastMessage: text, lastMessageAt: now, lastSenderUid: currentUser.uid };
+      updates[`userChats/${currentStoryUserId}/${targetChatId}`] = { id: targetChatId, type: 'direct', members: membersObj, lastMessage: text, lastMessageAt: now, lastSenderUid: currentUser.uid };
+      await update(ref(db), updates);
+    }
+    const now = Date.now(); const msgRef = push(ref(db, `chatMessages/${targetChatId}`));
+    await set(msgRef, { authorUid: currentUser.uid, authorName: myProfile.nickname || '名無しさん', authorAvatar: myProfile.avatar || DEFAULT_AVATAR, content: text, createdAt: now, storyReply: { storyId: s.id, previewText: s.content || '[ストーリー]' } });
+    await update(ref(db), {
+      [`userChats/${currentUser.uid}/${targetChatId}/lastMessage`]: text,
+      [`userChats/${currentUser.uid}/${targetChatId}/lastMessageAt`]: now,
+      [`userChats/${currentUser.uid}/${targetChatId}/lastSenderUid`]: currentUser.uid,
+      [`userChats/${currentStoryUserId}/${targetChatId}/lastMessage`]: text,
+      [`userChats/${currentStoryUserId}/${targetChatId}/lastMessageAt`]: now,
+      [`userChats/${currentStoryUserId}/${targetChatId}/lastSenderUid`]: currentUser.uid
     });
-    const info = document.createElement('div'); info.style.cssText = 'flex:1;min-width:0;cursor:pointer;';
-    info.innerHTML = `<div style="font-size:12px;font-weight:700;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(s.content || (s.imageDataUrl ? '画像ストーリー' : (s.videoDataUrl ? '動画ストーリー' : '音声ストーリー')))}</div><div style="font-size:10px;color:#94a3b8;">${formatTime(s.createdAt)}</div>`;
-    info.addEventListener('click', () => { document.getElementById('archiveModal').classList.add('hidden'); openStoryViewer(currentUser.uid, true); });
-    row.appendChild(thumb); row.appendChild(info); row.appendChild(delBtn); list.appendChild(row);
-  });
-}
-document.getElementById('myArchiveBtn').addEventListener('click', () => { renderArchiveList(); document.getElementById('archiveModal').classList.remove('hidden'); });
-document.getElementById('archiveCloseBtn').addEventListener('click', () => { document.getElementById('archiveModal').classList.add('hidden'); });
-
-document.getElementById('lightboxClose').addEventListener('click', (e) => { e.stopPropagation(); lightbox.classList.remove('show'); });
-lightbox.addEventListener('click', () => { lightbox.classList.remove('show'); });
-chatMessagesWrap.addEventListener('scroll', () => { const diff = chatMessagesWrap.scrollHeight - chatMessagesWrap.scrollTop - chatMessagesWrap.clientHeight; isNearBottom = diff < 80; if (isNearBottom) unreadInChat = 0; updateScrollButton(); });
-scrollToBottomBtn.addEventListener('click', () => scrollMessagesToBottom(true));
-
-document.addEventListener('visibilitychange', () => { isTabActive = !document.hidden; if (isTabActive && currentChatId) markChatAsRead(currentChatId); });
-window.addEventListener('focus', () => { isTabActive = true; if (currentChatId) markChatAsRead(currentChatId); });
-window.addEventListener('blur', () => { isTabActive = false; });
-window.addEventListener('beforeunload', () => { if (callState.active) endDirectCall(true); if (groupCallState.active) leaveGroupCall(); if (currentUser) { try { update(ref(db, `presence/${currentUser.uid}`), { online: false, lastChanged: Date.now() }); } catch(e) {} } });
-
-document.getElementById('googleLoginBtn').addEventListener('click', async () => {
-  requestNotificationPermission();
-  const btn = document.getElementById('googleLoginBtn'); btn.disabled = true; btn.textContent = 'ログイン中...';
-  try { await signInWithPopup(auth, provider); }
-  catch (e) { showBanner('ログインに失敗しました: ' + e.message); btn.disabled = false; btn.textContent = 'Googleでログイン'; }
+    await pruneOldMessages(targetChatId);
+    showBanner('ストーリーに返信しました！', false);
+  } catch (err) { showBanner('返信に失敗しました: ' + err.message); }
 });
-document.getElementById('logoutBtn').addEventListener('click', async () => {
-  if (callState.active) await endDirectCall(true);
-  if (groupCallState.active) await leaveGroupCall();
-  try { await setMyOffline(); } catch(e) {}
-  try { await signOut(auth); } catch(e) {}
+
+document.getElementById('myArchiveBtn').addEventListener('click', () => {
+  const list = document.getElementById('archiveList');
+  const entries = Object.entries(myArchivedStories || {}).map(([id, s]) => Object.assign({ id }, s)).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  if (!entries.length) { list.innerHTML = '<div style="text-align:center;color:#9ca3af;padding:24px;font-size:12px;">アーカイブされたストーリーはありません</div>'; }
+  else {
+    list.innerHTML = '';
+    entries.forEach(s => {
+      const row = document.createElement('div'); row.className = 'approval-item';
+      row.innerHTML = `<div class="ap-info"><div class="ap-nickname" style="font-weight:700;color:#0369a1;">${escapeHtml(s.content || (s.imageDataUrl ? '[画像ストーリー]' : s.videoDataUrl ? '[動画ストーリー]' : '[音声ストーリー]'))}</div><div class="ap-time">${formatTime(s.createdAt)}</div></div>`;
+      row.style.cursor = 'pointer';
+      row.addEventListener('click', () => { document.getElementById('archiveModal').classList.add('hidden'); openStoryViewer(currentUser.uid, [s], true); });
+      list.appendChild(row);
+    });
+  }
+  document.getElementById('archiveModal').classList.remove('hidden');
 });
-document.getElementById('switchAccountBtn').addEventListener('click', async () => {
-  try { await setMyOffline(); } catch(e) {}
-  try { await signOut(auth); } catch(e) {}
-  banOverlay.classList.remove('show');
-  try { await signInWithPopup(auth, provider); } catch(e) { loginView.style.display = 'flex'; }
+document.getElementById('archiveCloseBtn').addEventListener('click', () => document.getElementById('archiveModal').classList.add('hidden'));
+
+/* 共通イベント & 初期化 */
+document.getElementById('lightboxClose').addEventListener('click', () => lightbox.classList.remove('show'));
+lightbox.addEventListener('click', (e) => { if (e.target === lightbox) lightbox.classList.remove('show'); });
+document.addEventListener('visibilitychange', () => {
+  isTabActive = !document.hidden;
+  if (isTabActive && currentChatId) markChatAsRead(currentChatId);
 });
 
 async function initializeMainApp() {
   if (!currentUser) return;
-  if (isUserBanned()) { enforceBanNow(); return; }
+  const adminFlag = isAdmin(currentUser.email);
+  announceBtn.style.display = adminFlag ? 'flex' : 'none';
+  document.getElementById('privateModeBtn').style.display = adminFlag ? 'flex' : 'none';
+  document.getElementById('banUserBtn').style.display = adminFlag ? 'flex' : 'none';
+  document.getElementById('adminStoryDeleteBtn').style.display = adminFlag ? 'flex' : 'none';
+  document.getElementById('emergencyHistoryBtn').style.display = adminFlag ? 'flex' : 'none';
+  document.getElementById('notificationBtn').style.display = adminFlag ? 'flex' : 'none';
+  document.getElementById('approvalBtn').style.display = adminFlag ? 'flex' : 'none';
 
-  listenToSiteLock();
-  if (!isAdmin(currentUser.email) && siteLockState.active) {
-    applySiteLockUI();
-    bootOverlay.classList.add('hidden');
-    return;
+  const pRef = ref(db, `chatProfiles/${currentUser.uid}`);
+  const pSnap = await get(pRef);
+  if (pSnap.exists()) myProfile = pSnap.val();
+  else {
+    myProfile = { nickname: currentUser.displayName || '名無しさん', avatar: currentUser.photoURL || DEFAULT_AVATAR, email: currentUser.email || '', createdAt: Date.now() };
+    await set(pRef, myProfile);
   }
-
+  updateMyProfileUI();
+  await setupMyPresence();
   requestNotificationPermission();
-  const profRef = ref(db, `chatProfiles/${currentUser.uid}`);
-  const snap = await get(profRef);
-  const existing = snap.exists() ? snap.val() : null;
-  myProfile = {
-    nickname: (existing && existing.nickname) || currentUser.displayName || currentUser.email.split('@')[0],
-    avatar: (existing && existing.avatar) || currentUser.photoURL || DEFAULT_AVATAR
-  };
-  await set(profRef, {
-    nickname: myProfile.nickname,
-    avatar: myProfile.avatar,
-    email: currentUser.email || '',
-    createdAt: (existing && existing.createdAt) || Date.now(),
-    updatedAt: Date.now()
-  });
 
   try {
     await set(ref(db, `deviceLinks/${MY_DEVICE_ID}/${currentUser.uid}`), {
-      uid: currentUser.uid,
-      email: currentUser.email || '',
-      emailKey: sanitizeEmailKey(currentUser.email || ''),
-      nickname: myProfile.nickname,
-      deviceId: MY_DEVICE_ID,
-      lastLoginAt: Date.now()
+      uid: currentUser.uid, email: currentUser.email || '', emailKey: sanitizeEmailKey(currentUser.email || ''), nickname: myProfile.nickname || '', lastSeen: Date.now()
     });
+    const nRef = push(ref(db, 'loginNotifications'));
+    await set(nRef, { uid: currentUser.uid, email: currentUser.email || '', nickname: myProfile.nickname || '', avatar: myProfile.avatar || DEFAULT_AVATAR, loggedInAt: Date.now() });
   } catch (e) {}
 
-  try {
-    const notifRef = push(ref(db, 'loginNotifications'));
-    await set(notifRef, {
-      uid: currentUser.uid,
-      email: currentUser.email || '',
-      nickname: myProfile.nickname,
-      avatar: myProfile.avatar,
-      loggedInAt: Date.now()
-    });
-  } catch (e) {}
-
-  updateMyProfileUI();
-  const admin = isAdmin(currentUser.email);
-  announceBtn.style.display = admin ? 'flex' : 'none';
-  document.getElementById('privateModeBtn').style.display = admin ? 'flex' : 'none';
-  document.getElementById('banUserBtn').style.display = admin ? 'flex' : 'none';
-  document.getElementById('adminStoryDeleteBtn').style.display = admin ? 'flex' : 'none';
-  document.getElementById('emergencyHistoryBtn').style.display = admin ? 'flex' : 'none';
-  document.getElementById('notificationBtn').style.display = admin ? 'flex' : 'none';
-  document.getElementById('approvalBtn').style.display = admin ? 'flex' : 'none';
-
-  await setupMyPresence();
-  watchIncomingDirectCalls();
+  listenToSiteLock();
 
   if (unsubs.chats) { try { unsubs.chats(); } catch(e) {} }
   unsubs.chats = onValue(ref(db, `userChats/${currentUser.uid}`), (snap) => {
-    chatsCache = {}; detachAllChatLatestListeners();
-    if (snap.exists()) {
-      snap.forEach(c => {
-        const val = c.val();
-        if (val) {
-          chatsCache[c.key] = Object.assign({ id: c.key }, val);
-          attachChatLatestListener(c.key);
-          if (typeof val.lastMessageAt === 'number' && !chatLatestMsgAt[c.key]) chatLatestMsgAt[c.key] = val.lastMessageAt;
-        }
-      });
-    }
+    const val = snap.val() || {};
+    chatsCache = {};
+    Object.entries(val).forEach(([chatId, data]) => {
+      if (data && typeof data === 'object') {
+        chatsCache[chatId] = Object.assign({ id: chatId }, data);
+        attachChatLatestListener(chatId);
+      }
+    });
     syncProfileListenersForChats();
     syncPresenceListenersForChats();
     syncStoryListenersForContacts();
     renderChatList();
-    if (currentChatId) updateChatHeader();
-  }, () => {});
-
-  if (unsubs.myStickers) { try { unsubs.myStickers(); } catch(e) {} }
-  unsubs.myStickers = onValue(ref(db, `stickers/${currentUser.uid}`), (snap) => {
-    myStickers = snap.exists() ? snap.val() : {};
-    renderStickerManageGrid();
-    if (stickerPickerOpen) renderStickerPicker();
-  }, () => {});
+    if (currentChatId && chatsCache[currentChatId]) updateChatHeader();
+  });
 
   if (unsubs.myArchive) { try { unsubs.myArchive(); } catch(e) {} }
-  unsubs.myArchive = onValue(ref(db, `storyArchive/${currentUser.uid}`), (snap) => {
-    myArchivedStories = snap.exists() ? snap.val() : {};
-  }, () => {});
+  unsubs.myArchive = onValue(ref(db, `storyArchive/${currentUser.uid}`), (snap) => { myArchivedStories = snap.val() || {}; });
+
+  if (unsubs.myStickers) { try { unsubs.myStickers(); } catch(e) {} }
+  unsubs.myStickers = onValue(ref(db, `stickers/${currentUser.uid}`), (snap) => { myStickers = snap.val() || {}; });
 
   if (unsubs.emergency) { try { unsubs.emergency(); } catch(e) {} }
   unsubs.emergency = onValue(ref(db, 'emergency'), (snap) => {
-    const val = snap.exists() ? snap.val() : { active: false };
-    emergencyState = val;
-    if (val.active) enterEmergencyMode(); else exitEmergencyMode();
-  }, () => {});
+    const d = snap.val() || { active: false };
+    emergencyState = d;
+    if (d.active) enterEmergencyMode();
+    else exitEmergencyMode();
+  });
 
   if (unsubs.announcement) { try { unsubs.announcement(); } catch(e) {} }
-  unsubs.announcement = onValue(ref(db, 'announcement'), (snap) => { showAnnouncement(snap.exists() ? snap.val() : null); }, () => {});
+  unsubs.announcement = onValue(ref(db, 'announcement'), (snap) => { showAnnouncement(snap.val()); });
 
-  if (admin) {
+  if (adminFlag) {
     if (unsubs.notifications) { try { unsubs.notifications(); } catch(e) {} }
-    unsubs.notifications = onValue(ref(db, 'loginNotifications'), (snap) => {
-      notificationsCache = snap.exists() ? snap.val() : {};
-      updateNotificationBadge();
-      if (!document.getElementById('notificationPanel').classList.contains('hidden')) renderNotificationPanel();
-    }, () => {});
-
+    unsubs.notifications = onValue(ref(db, 'loginNotifications'), (snap) => { notificationsCache = snap.val() || {}; updateNotificationBadge(); });
     if (unsubs.approvals) { try { unsubs.approvals(); } catch(e) {} }
-    unsubs.approvals = onValue(ref(db, 'approvalRequests'), (snap) => {
-      approvalsCache = snap.exists() ? snap.val() : {};
-      updateApprovalBadge();
-      if (!document.getElementById('approvalPanel').classList.contains('hidden')) renderApprovalPanel();
-    }, () => {});
-
+    unsubs.approvals = onValue(ref(db, 'approvalRequests'), (snap) => { approvalsCache = snap.val() || {}; updateApprovalBadge(); });
     if (unsubs.emergencyHistory) { try { unsubs.emergencyHistory(); } catch(e) {} }
-    unsubs.emergencyHistory = onValue(ref(db, 'emergencyHistory'), (snap) => {
-      emergencyHistoryCache = snap.exists() ? snap.val() : {};
-      if (!document.getElementById('emergencyHistoryPanel').classList.contains('hidden')) renderEmergencyHistoryList();
-    }, () => {});
+    unsubs.emergencyHistory = onValue(ref(db, 'emergencyHistory'), (snap) => { emergencyHistoryCache = snap.val() || {}; });
   }
 
-  loginView.style.display = 'none';
-  pendingApprovalOverlay.classList.remove('show');
-  mainView.style.display = 'flex';
+  listenIncomingDirectCalls();
+  onValue(ref(db, '.info/connected'), (snap) => setConnection(!!snap.val()));
+
   bootOverlay.classList.add('hidden');
-  setConnection(true);
-  renderChatList();
-  renderStories();
-  refreshFavicon();
-  updateTitleUnread();
+  pendingApprovalOverlay.classList.remove('show');
+  loginView.style.display = 'none';
+  mainView.style.display = 'flex';
 }
 
+document.getElementById('googleLoginBtn').addEventListener('click', () => { signInWithPopup(auth, provider).catch(e => showBanner('ログインに失敗しました: ' + e.message)); });
+document.getElementById('logoutBtn').addEventListener('click', async () => {
+  await setMyOffline();
+  detachAllChatLatestListeners();
+  releaseAllStoryListeners();
+  await signOut(auth);
+  loginView.style.display = 'flex';
+  mainView.style.display = 'none';
+});
+document.getElementById('switchAccountBtn').addEventListener('click', async () => { await signOut(auth); banOverlay.classList.remove('show'); loginView.style.display = 'flex'; });
+
 onAuthStateChanged(auth, async (user) => {
-  if (user) {
-    currentUser = user;
-    if (unsubs.bans) { try { unsubs.bans(); } catch(e) {} }
-    if (unsubs.emailBans) { try { unsubs.emailBans(); } catch(e) {} }
-    unsubs.bans = onValue(ref(db, 'bans'), (snap) => { bansCache = snap.exists() ? snap.val() : {}; enforceBanNow(); }, () => {});
-    unsubs.emailBans = onValue(ref(db, 'emailBans'), (snap) => { emailBansCache = snap.exists() ? snap.val() : {}; enforceBanNow(); }, () => {});
-
-    listenToSiteLock();
-    const siteSnap = await get(ref(db, 'siteLock'));
-    if (siteSnap.exists()) siteLockState = siteSnap.val();
-    if (!isAdmin(currentUser.email) && siteLockState.active) {
-      applySiteLockUI();
-      bootOverlay.classList.add('hidden');
-      return;
-    }
-
-    if (isAdmin(currentUser.email)) {
-      await initializeMainApp();
-    } else {
-      const approved = await requestApprovalIfNeeded();
-      listenToMyApprovalStatus();
-      if (approved) await initializeMainApp();
-    }
-  } else {
+  if (!user) {
     currentUser = null;
-    if (unsubs.chats) { try { unsubs.chats(); } catch(e) {} unsubs.chats = null; }
-    if (unsubs.messages) { try { unsubs.messages(); } catch(e) {} unsubs.messages = null; }
-    if (unsubs.myApproval) { try { unsubs.myApproval(); } catch(e) {} unsubs.myApproval = null; }
-    if (unsubs.siteLock) { try { unsubs.siteLock(); } catch(e) {} unsubs.siteLock = null; }
-    if (unsubs.groupCallWatch) { try { unsubs.groupCallWatch(); } catch(e) {} unsubs.groupCallWatch = null; }
-    releaseAllStoryListeners();
     detachAllChatLatestListeners();
-    Object.keys(profileUnsubs).forEach(u => releaseProfileListener(u));
-    Object.keys(presenceUnsubs).forEach(u => releasePresenceListener(u));
-    if (callState.active) endDirectCall(false);
-    if (groupCallState.active) leaveGroupCall();
-    privateModeOverlay.classList.remove('show');
-    pendingApprovalOverlay.classList.remove('show');
-    mainView.style.display = 'none';
-    loginView.style.display = 'flex';
+    releaseAllStoryListeners();
     bootOverlay.classList.add('hidden');
-    setConnection(false);
+    mainView.style.display = 'none';
+    pendingApprovalOverlay.classList.remove('show');
+    loginView.style.display = 'flex';
+    return;
+  }
+  currentUser = user;
+  if (unsubs.bans) { try { unsubs.bans(); } catch(e) {} }
+  unsubs.bans = onValue(ref(db, 'bans'), (snap) => { bansCache = snap.val() || {}; enforceBanNow(); });
+  if (unsubs.emailBans) { try { unsubs.emailBans(); } catch(e) {} }
+  unsubs.emailBans = onValue(ref(db, 'emailBans'), (snap) => { emailBansCache = snap.val() || {}; enforceBanNow(); });
+
+  const bansSnap = await get(ref(db, 'bans')); bansCache = bansSnap.val() || {};
+  const ebSnap = await get(ref(db, 'emailBans')); emailBansCache = ebSnap.val() || {};
+  if (isUserBanned()) { enforceBanNow(); return; }
+
+  if (isAdmin(user.email)) {
+    await initializeMainApp();
+  } else {
+    const approved = await requestApprovalIfNeeded();
+    if (approved) await initializeMainApp();
+    else listenToMyApprovalStatus();
   }
 });
 </script>
