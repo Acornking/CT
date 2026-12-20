@@ -874,7 +874,7 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
   </div>
 </div>
 
-<!-- モーダル類（元通り維持） -->
+<!-- モーダル類 -->
 <div id="groupMembersModal" class="modal-backdrop hidden">
   <div class="modal-content" style="border-top:6px solid #16a34a; max-width:500px;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
@@ -1444,7 +1444,7 @@ function fireNotification(chatId, senderName, messageText) {
   showDesktopNotification(senderName || '新着メッセージ', messageText || '新しいメッセージが届きました');
 }
 
-/* 通話ステート（ビデオ通話・マイク音声・再交渉の競合対策強化） */
+/* 通話ステート */
 let callState = {
   active: false, mode: 'direct', role: null, chatId: null, peerUid: null, sessionId: null,
   pc: null, localStream: null, remoteStream: null,
@@ -1453,7 +1453,7 @@ let callState = {
   unsub: null, isMinimized: false, connected: false,
   negotiating: false, queuedNegotiate: false, camToggleBusy: false,
   appliedOfferId: null, appliedAnswerId: null, appliedCandIds: new Set(),
-  remoteAudioEl: null
+  remoteAudioEl: null, disconnectTimer: null
 };
 let groupCallState = {
   active: false, chatId: null, sessionId: null, localStream: null,
@@ -1977,7 +1977,7 @@ async function sendStickerMessage(stickerObj) {
 }
 
 /* ============================================================================
-   通話エンジン（ビデオ通話エラー解消・マイク音声再生強化・着信通知強化）
+   通話エンジン（応答時に切断されるバグを修正）
    ============================================================================ */
 function getOtherDirectUid(chat) { if (!chat || chat.type === 'group' || !chat.members) return null; return Object.keys(chat.members).find(u => u !== currentUser.uid) || null; }
 function updateChatCallButton() {
@@ -2067,7 +2067,6 @@ function syncRemoteVideoDisplay(stream) {
   refreshVideoContainerVisibility();
 }
 
-/* マイク音声を確実に再生するための専用ヘルパー */
 function ensureRemoteAudioPlayback(stream, id = 'cpRemoteAudio') {
   if (!stream) return;
   const audioTracks = stream.getAudioTracks();
@@ -2148,7 +2147,6 @@ async function detachVideoTrackFromPeerConnection(pc) {
   } catch (e) {}
 }
 
-/* 再交渉の競合・エラーを完全に防ぐ実装 */
 async function renegotiateDirectCall() {
   const pc = callState.pc;
   if (!pc || !callState.callDocRef || !callState.role || !callState.active) return;
@@ -2254,11 +2252,21 @@ function createDirectPeerConnection() {
     const st = pc.connectionState;
     if (st === 'connected') {
       callState.connected = true;
+      if (callState.disconnectTimer) { clearTimeout(callState.disconnectTimer); callState.disconnectTimer = null; }
       document.getElementById('cpStatus').textContent = '通話中';
       document.getElementById('cpStatusBar').textContent = '接続済み';
       document.getElementById('cpAvatarWrap').classList.remove('ringing');
       ensureRemoteAudioPlayback(callState.remoteStream, 'cpRemoteAudio');
-    } else if (st === 'disconnected' || st === 'failed') {
+    } else if (st === 'disconnected') {
+      document.getElementById('cpStatusBar').textContent = '再接続中...';
+      if (!callState.disconnectTimer) {
+        callState.disconnectTimer = setTimeout(() => {
+          if (callState.active && callState.pc && callState.pc.connectionState === 'failed') {
+            endDirectCall(false);
+          }
+        }, 12000);
+      }
+    } else if (st === 'failed') {
       document.getElementById('cpStatusBar').textContent = '接続が不安定です...';
     }
   };
@@ -2291,7 +2299,7 @@ async function startDirectCall(chatId, peerUid) {
     pc: null, localStream: stream, remoteStream: null, micEnabled: true, camEnabled: false, remoteCamEnabled: false, facingMode: 'user',
     pendingCandidates: [], callDocRef, callDocPath, unsub: null, isMinimized: false, connected: false,
     negotiating: false, queuedNegotiate: false, camToggleBusy: false,
-    appliedOfferId: null, appliedAnswerId: null, appliedCandIds: new Set(), remoteAudioEl: null
+    appliedOfferId: null, appliedAnswerId: null, appliedCandIds: new Set(), remoteAudioEl: null, disconnectTimer: null
   };
   const peerProfile = getProfileForUid(peerUid);
   showCallPanelUI({ title: `${peerProfile.nickname} との通話`, name: peerProfile.nickname, avatar: peerProfile.avatar, status: '発信中...', statusBar: '相手の応答を待っています...', ringing: true, isGroup: false });
@@ -2303,14 +2311,21 @@ async function startDirectCall(chatId, peerUid) {
   await set(callDocRef, { sessionId, chatId, callerUid: currentUser.uid, callerName: myProfile.nickname || currentUser.displayName || '名無しさん', callerAvatar: myProfile.avatar || DEFAULT_AVATAR, calleeUid: peerUid, status: 'ringing', createdAt: Date.now(), callerCamOn: false, calleeCamOn: false, offer: { id: offerId, type: offer.type, sdp: offer.sdp, from: currentUser.uid, at: Date.now() } });
   await sendCallSystemMessage(chatId, sessionId, `📞 ${myProfile.nickname || '誰か'} が通話を発信しました`);
   callState.unsub = onValue(callDocRef, async (snap) => {
-    if (!snap.exists()) { if (callState.active) endDirectCall(false); return; }
+    if (!callState.active || callState.sessionId !== sessionId) return;
+    if (!snap.exists()) { endDirectCall(false); return; }
     const data = snap.val();
     if (typeof data.calleeCamOn === 'boolean') { callState.remoteCamEnabled = data.calleeCamOn; refreshVideoContainerVisibility(); }
     if (data.status === 'rejected') { showBanner('相手が通話を拒否しました'); endDirectCall(false); return; }
     if (data.status === 'ended') { showBanner('通話が終了しました', false); endDirectCall(false); return; }
-    if (data.status === 'answered' && data.answer && data.answer.sdp) {
-      await handleRemoteAnswerOnDirectCall(data.answer);
-      if (!callState.connected) { document.getElementById('cpStatus').textContent = '接続中...'; document.getElementById('cpStatusBar').textContent = 'メディア接続を確立しています...'; }
+    if (data.status === 'answered') {
+      document.getElementById('cpAvatarWrap').classList.remove('ringing');
+      if (data.answer && data.answer.sdp) {
+        await handleRemoteAnswerOnDirectCall(data.answer);
+      }
+      if (!callState.connected) {
+        document.getElementById('cpStatus').textContent = '接続中...';
+        document.getElementById('cpStatusBar').textContent = 'メディア接続を確立しています...';
+      }
     }
     if (data.reoffer && data.reoffer.sdp) await handleRemoteOfferOnDirectCall(data.reoffer);
     if (data.reanswer && data.reanswer.sdp) await handleRemoteAnswerOnDirectCall(data.reanswer);
@@ -2332,9 +2347,18 @@ function listenForIncomingCalls() {
   unsubs.incomingCalls = onValue(myCallsRef, (snap) => {
     if (!snap.exists()) return;
     let found = null;
-    snap.forEach(child => { const val = child.val(); if (val && val.status === 'ringing' && val.callerUid !== currentUser.uid) found = Object.assign({ sessionId: child.key }, val); });
+    snap.forEach(child => {
+      const val = child.val();
+      if (val && val.status === 'ringing' && val.callerUid !== currentUser.uid) {
+        if (callState.active && callState.sessionId === child.key) return;
+        found = Object.assign({ sessionId: child.key }, val);
+      }
+    });
     if (found) {
-      if (callState.active || groupCallState.active) { set(ref(db, `calls1to1/${currentUser.uid}/${found.sessionId}/status`), 'rejected').catch(() => {}); return; }
+      if (callState.active || groupCallState.active) {
+        set(ref(db, `calls1to1/${currentUser.uid}/${found.sessionId}/status`), 'rejected').catch(() => {});
+        return;
+      }
       const isNew = !pendingIncomingCall || pendingIncomingCall.sessionId !== found.sessionId;
       pendingIncomingCall = found;
       document.getElementById('icAvatar').src = found.callerAvatar || DEFAULT_AVATAR;
@@ -2369,23 +2393,34 @@ async function acceptIncomingCall() {
   notificationAudioCtx.stopRingtone();
   notificationAudioCtx.init();
   refreshFavicon(); updateTitleUnread();
+
+  const callDocPath = `calls1to1/${currentUser.uid}/${inc.sessionId}`;
+  const callDocRef = ref(db, callDocPath);
+
   const stream = await ensureLocalStream(false, 'user');
   if (!stream) { await rejectIncomingCall(inc); return; }
-  const callDocPath = `calls1to1/${currentUser.uid}/${inc.sessionId}`; const callDocRef = ref(db, callDocPath);
+
   callState = {
     active: true, mode: 'direct', role: 'callee', chatId: inc.chatId, peerUid: inc.callerUid, sessionId: inc.sessionId,
     pc: null, localStream: stream, remoteStream: null, micEnabled: true, camEnabled: false, remoteCamEnabled: !!inc.callerCamOn, facingMode: 'user',
     pendingCandidates: [], callDocRef, callDocPath, unsub: null, isMinimized: false, connected: false,
     negotiating: false, queuedNegotiate: false, camToggleBusy: false,
-    appliedOfferId: null, appliedAnswerId: null, appliedCandIds: new Set(), remoteAudioEl: null
+    appliedOfferId: null, appliedAnswerId: null, appliedCandIds: new Set(), remoteAudioEl: null, disconnectTimer: null
   };
   showCallPanelUI({ title: `${inc.callerName} との通話`, name: inc.callerName, avatar: inc.callerAvatar || DEFAULT_AVATAR, status: '接続中...', statusBar: 'メディア接続を確立しています...', ringing: false, isGroup: false });
   updateChatCallButton();
-  const pc = createDirectPeerConnection(); callState.pc = pc;
-  if (inc.offer && inc.offer.sdp) await handleRemoteOfferOnDirectCall(inc.offer);
+
+  const pc = createDirectPeerConnection();
+  callState.pc = pc;
+
+  if (inc.offer && inc.offer.sdp) {
+    await handleRemoteOfferOnDirectCall(inc.offer);
+  }
   await update(callDocRef, { status: 'answered', answeredAt: Date.now(), calleeCamOn: false });
+
   callState.unsub = onValue(callDocRef, async (snap) => {
-    if (!snap.exists()) { if (callState.active) endDirectCall(false); return; }
+    if (!callState.active || callState.sessionId !== inc.sessionId) return;
+    if (!snap.exists()) { endDirectCall(false); return; }
     const data = snap.val();
     if (typeof data.callerCamOn === 'boolean') { callState.remoteCamEnabled = data.callerCamOn; refreshVideoContainerVisibility(); }
     if (data.status === 'ended' || data.status === 'rejected') { showBanner('通話が終了しました', false); endDirectCall(false); return; }
@@ -2415,12 +2450,14 @@ async function rejectIncomingCall(targetInc = null) {
 
 async function endDirectCall(notifyPeer = true) {
   const wasActive = callState.active; const chatId = callState.chatId; const sessionId = callState.sessionId;
+  const docRef = callState.callDocRef;
+  if (callState.disconnectTimer) { clearTimeout(callState.disconnectTimer); callState.disconnectTimer = null; }
   if (callState.unsub) { try { callState.unsub(); } catch(e) {} }
   if (callState.pc) { try { callState.pc.close(); } catch(e) {} }
   if (callState.localStream) { callState.localStream.getTracks().forEach(t => { try { t.stop(); } catch(e) {} }); }
   const audioEl = document.getElementById('cpRemoteAudio'); if (audioEl) { audioEl.srcObject = null; audioEl.remove(); }
-  if (notifyPeer && callState.callDocRef) { try { await update(callState.callDocRef, { status: 'ended', endedAt: Date.now() }); } catch(e) {} }
-  callState = { active: false, mode: 'direct', role: null, chatId: null, peerUid: null, sessionId: null, pc: null, localStream: null, remoteStream: null, micEnabled: true, camEnabled: false, remoteCamEnabled: false, facingMode: 'user', pendingCandidates: [], callDocRef: null, callDocPath: '', unsub: null, isMinimized: false, connected: false, negotiating: false, queuedNegotiate: false, camToggleBusy: false, appliedOfferId: null, appliedAnswerId: null, appliedCandIds: new Set(), remoteAudioEl: null };
+  if (notifyPeer && docRef) { try { await update(docRef, { status: 'ended', endedAt: Date.now() }); } catch(e) {} }
+  callState = { active: false, mode: 'direct', role: null, chatId: null, peerUid: null, sessionId: null, pc: null, localStream: null, remoteStream: null, micEnabled: true, camEnabled: false, remoteCamEnabled: false, facingMode: 'user', pendingCandidates: [], callDocRef: null, callDocPath: '', unsub: null, isMinimized: false, connected: false, negotiating: false, queuedNegotiate: false, camToggleBusy: false, appliedOfferId: null, appliedAnswerId: null, appliedCandIds: new Set(), remoteAudioEl: null, disconnectTimer: null };
   hideCallPanelUI(); updateChatCallButton();
   if (wasActive && notifyPeer && chatId) await sendCallSystemMessage(chatId, sessionId, `📞 通話が終了しました`);
 }
@@ -2648,7 +2685,7 @@ document.getElementById('chatCallBtn').addEventListener('click', () => {
 });
 document.getElementById('groupCallBannerJoinBtn').addEventListener('click', () => { if (!currentChatId) return; startOrJoinGroupCall(currentChatId, activeGroupCallInfo ? activeGroupCallInfo.sessionId : null); });
 
-/* チャット・メッセージ・ストーリー（元通り維持） */
+/* チャット・メッセージ・ストーリー */
 function renderChatList() {
   const list = Object.values(chatsCache).filter(c => c && c.id).sort((a, b) => getChatActivityTime(b) - getChatActivityTime(a));
   if (!list.length) { chatListContainer.innerHTML = `<div style="text-align:center;color:#94a3b8;padding:48px 20px;">${iconChat(48, '#bae6fd')}<p style="font-size:13px;margin:12px 0 4px;">チャットがありません</p><p style="font-size:11px;">右上の「＋チャット」から始めましょう</p></div>`; return; }
